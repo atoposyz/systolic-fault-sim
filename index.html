@@ -149,7 +149,6 @@
           <span class="lg-item"><i class="sw sw-fault"></i>故障 PE</span>
           <span class="lg-item"><i class="sw sw-dirty"></i>本 cycle 污染</span>
           <span class="lg-item"><i class="sw sw-affected"></i>被污染 PE（阵列空间）</span>
-          <span class="lg-item" id="array-paper-item" hidden><i class="sw sw-paper-box"></i>论文正文口径</span>
         </div>
         <div class="hover-read" id="array-hover">悬停查看 PE 坐标，点击设为故障点</div>
       </div>
@@ -216,7 +215,7 @@
 
   </section>
 
-  <!-- ============================================================ 右侧：指标 + 口径对照 -->
+  <!-- ============================================================ 右侧：指标 -->
   <aside class="col col-right">
 
     <section class="panel metrics-panel">
@@ -245,30 +244,6 @@
       <p class="hint small" id="metric-note">污染 ≠ 必然数值出错（掩蔽）：阵列空间 p_pe = — 个 PE（被污染的累加器），输出空间 p_out = — 个 C 元素（算错的）。</p>
       <p class="hint small" id="metric-note2">WS/IS 下 p_out 常大于 p_pe：psum 自上而下穿每个 PE，经过故障 PE 的部分和覆盖该列/行的全部输出行；被改写的 input 还会沿行右流。</p>
       <p class="hint small">S = M + λ·C(p)·M，Ŝ = R·M·(1 + λ·C(p))，λ 随滑块实时更新。</p>
-    </section>
-
-    <section class="panel scope-panel">
-      <div class="panel-head">
-        <h2>区域口径对照</h2>
-        <span class="badge neutral" id="scope-badge">口径 —</span>
-      </div>
-
-      <div class="scope-compare">
-        <div class="scope-col">
-          <div class="scope-head">论文正文（阵列空间）</div>
-          <div class="scope-type" id="paper-type">—</div>
-          <p class="scope-text" id="paper-text">—</p>
-          <div class="scope-p" id="paper-p">—</div>
-        </div>
-        <div class="scope-col">
-          <div class="scope-head">本仿真 affectedPEs</div>
-          <div class="scope-type" id="measured-type">—</div>
-          <p class="scope-text" id="measured-text">—</p>
-          <div class="scope-p" id="measured-p">—</div>
-        </div>
-      </div>
-
-      <p class="scope-note" id="scope-note">—</p>
     </section>
 
   </aside>

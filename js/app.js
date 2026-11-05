@@ -5,10 +5,10 @@
  * 本文件不实现仿真，只负责：参数装配 → SA.Model.simulate → 防御性读取 →
  * Canvas / DOM 渲染 → 播放控制 → 可测钩子。
  *
- * v1.1 关键点：
+ * 关键点：
  *   · 一个 tile = N×N×N 方阵乘，K ≡ N（无 K 控件）
- *   · affectedPEs（阵列空间，dirty 传播）→ 阵列动画着色 / 口径对照右栏
- *   · affected（输出空间，数值比较）  → 输出热图边框 / p_pe 指标
+ *   · affectedPEs（阵列空间，dirty 传播）→ 阵列动画着色
+ *   · affected（输出空间，数值比较）  → 输出热图边框 / p_out 指标
  *   · metrics.masked → 完全掩蔽提示条；usedSeed → 种子显示
  *
  * 模块分区：
@@ -19,7 +19,7 @@
  *   §4  Render.Array   阵列动画 Canvas
  *   §5  Render.Matrix  输出矩阵 / 误差热图 / 悬停
  *   §6  Render.Tiling  分块重复视图
- *   §7  Render.Cards   指标卡与口径对照卡
+ *   §7  Render.Cards   指标卡
  *   §8  Controls    控件绑定与状态回写
  *   §9  Animation   播放 / 暂停 / 单步
  *   §10 Hooks       window.__SA_APP
@@ -628,24 +628,6 @@
       }
     }
 
-    /* 论文正文口径（阵列空间）虚线框：仅在与实测量化结果不一致时叠加 */
-    var paper = lastResult && lastResult.paper;
-    if (paper && paper.matches === false && Array.isArray(paper.cells) && paper.cells.length) {
-      var pb = bboxOfCells(paper.cells);
-      if (pb && pb.c1 < N && pb.r1 < N) {
-        var ax = pad + pb.c0 * (cell + gap) - 2.5;
-        var ay = pad + pb.r0 * (cell + gap) - 2.5;
-        var aw = (pb.c1 - pb.c0 + 1) * (cell + gap) - gap + 5;
-        var ah = (pb.r1 - pb.r0 + 1) * (cell + gap) - gap + 5;
-        ctx.save();
-        ctx.setLineDash([5, 4]);
-        ctx.strokeStyle = 'rgba(245, 185, 66, 0.95)';
-        ctx.lineWidth = 1.6;
-        ctx.strokeRect(ax, ay, aw, ah);
-        ctx.restore();
-      }
-    }
-
     if (!map) {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1177,67 +1159,6 @@
       + '输出空间 p_out = ' + fmtInt(mv.pout) + ' 个 C 元素（算错的）。');
   }
 
-  function typeText(t) {
-    switch (String(t || '').toLowerCase()) {
-      case 'rect': return '矩形块';
-      case 'row': return '行段';
-      case 'column': return '列段';
-      case 'point': case 'cell': case 'single': return '单点';
-      case '': return '—';
-      default: return String(t);
-    }
-  }
-
-  function renderScope() {
-    var p = (lastResult && lastResult.paper) || {};
-    var path = lastPath;
-
-    if (!lastResult) {
-      setTxt('paper-type', '—');
-      setTxt('paper-text', '—');
-      setTxt('paper-p', '—');
-      setTxt('measured-type', '—');
-      setTxt('measured-text', '—');
-      setTxt('measured-p', '—');
-      setTxt('scope-note', '等待仿真结果…');
-      var bd0 = $('scope-badge');
-      if (bd0) { bd0.classList.remove('ok', 'warn'); bd0.classList.add('neutral'); bd0.textContent = '口径 —'; }
-      var pi0 = $('array-paper-item');
-      if (pi0) pi0.hidden = true;
-      return;
-    }
-
-    setTxt('paper-type', typeText(p.type));
-    setTxt('paper-text', p.text ? String(p.text) : '（模型未提供正文口径文本）');
-    setTxt('paper-p', isNum(p.p) ? ('受影响 PE 数 p = ' + fmtInt(p.p)) : '—');
-
-    setTxt('measured-type', typeText(path.type));
-    setTxt('measured-text', path.text || '（模型未提供 affectedPEs 文本）');
-    setTxt('measured-p', '受影响 PE 数 p_pe = ' + fmtInt(path.count));
-
-    var matches = (typeof p.matches === 'boolean') ? p.matches : null;
-    var badge = $('scope-badge');
-    if (badge) {
-      badge.classList.remove('ok', 'warn', 'neutral');
-      if (matches === true) { badge.classList.add('ok'); badge.textContent = '口径一致'; }
-      else if (matches === false) { badge.classList.add('warn'); badge.textContent = '口径不一致'; }
-      else { badge.classList.add('neutral'); badge.textContent = '口径待确认'; }
-    }
-    var note = $('scope-note');
-    if (note) {
-      if (matches === true) {
-        note.textContent = '论文正文表述与本例 affectedPEs（阵列空间）的污染形状一致。';
-      } else if (matches === false) {
-        note.textContent = '两套口径并列展示，待作者确认：左侧为论文正文的解析几何描述，右侧为本次仿真按 dirty 传播实测的 PE 集合；两者差异不影响本页指标计算。';
-      } else {
-        note.textContent = '本轮结果未提供一致性标记，两套口径并列展示，待作者确认。';
-      }
-    }
-
-    var paperItem = $('array-paper-item');
-    if (paperItem) paperItem.hidden = !(matches === false);
-  }
-
   /* =========================================================================
    * §8 Controls
    * ======================================================================= */
@@ -1634,7 +1555,6 @@
     if (!window.__SA_APP) return;
     if (!lastResult) { state.summary = null; return; }
     var mv = metricsView();
-    var p = lastResult.paper || {};
     state.summary = {
       p_pe: mv.ppe,
       p_out: mv.pout,
@@ -1653,8 +1573,6 @@
       usedSeed: num(lastResult.usedSeed),
       affectedType: (lastResult.affected && lastResult.affected.type) || null,
       affectedPEType: (lastResult.affectedPEs && lastResult.affectedPEs.type) || null,
-      paperType: p.type || null,
-      paperMatches: (typeof p.matches === 'boolean') ? p.matches : null,
       totalCycles: totalCycleCount(),
       cycle: state.cycle,
       cyclesRecorded: state.cyclesRecorded,
@@ -1769,7 +1687,6 @@
     renderTimeline();
     renderMatrices();
     renderMetrics();
-    renderScope();
     renderTiling();
     updateHookSummary();
   }

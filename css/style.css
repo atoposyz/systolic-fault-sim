@@ -445,7 +445,6 @@ input[type="range"].range::-moz-range-thumb {
 .sw-dirty { background: transparent; border: 2px solid #ff6a6f; box-shadow: 0 0 5px rgba(239, 68, 68, .75); }
 .sw-affected { width: 12px; height: 3px; border-radius: 1.5px; background: #ff5a5f; }
 .sw-affected-box { background: transparent; border: 1.5px solid var(--cyan); }
-.sw-paper-box { background: transparent; border: 1.5px dashed var(--amber); }
 .hover-read {
   font-family: var(--mono);
   font-size: 10.5px;
@@ -599,39 +598,6 @@ input[type="range"].range::-moz-range-thumb {
   text-overflow: ellipsis;
 }
 
-/* ---------------------------------------------------------------- 口径对照 */
-.scope-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
-.scope-col {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  padding: 7px 8px;
-  background: var(--card);
-  border: 1px solid var(--line-soft);
-  border-radius: 8px;
-}
-.scope-head {
-  font-size: 10px;
-  letter-spacing: .05em;
-  color: var(--muted-2);
-}
-.scope-type { font-family: var(--mono); font-size: 10.5px; color: var(--cyan); }
-.scope-text {
-  margin: 0;
-  font-size: 11px;
-  line-height: 1.45;
-  color: #cbd8ec;
-  min-height: 31px;
-  word-break: break-word;
-}
-.scope-p { font-family: var(--mono); font-size: 10px; color: var(--muted-2); }
-.scope-note {
-  margin: 8px 0 0;
-  font-size: 10.5px;
-  line-height: 1.5;
-  color: var(--muted-2);
-}
 .badge {
   font-size: 10px;
   padding: 2px 8px;
@@ -733,7 +699,6 @@ input[type="range"].range::-moz-range-thumb {
   .notes-panel { margin: 0 12px 14px; }
   .control-panel { padding: 4px 9px 8px; }
   .metric-grid { gap: 5px; }
-  .scope-compare { gap: 5px; }
 }
 
 @media (max-width: 1040px) {

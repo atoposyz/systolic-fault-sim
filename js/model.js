@@ -55,13 +55,6 @@
   var MAX_LOG = 200;
   var BIG = 1e30;
 
-  // 论文正文（§2.3）口径 —— 这是**阵列空间**的表述
-  var PAPER_SHAPES = {
-    WS: { input: 'rect', weight: 'column', psum: 'column' },
-    OS: { input: 'rect', weight: 'rect', psum: 'column' },
-    IS: { input: 'row', weight: 'rect', psum: 'row' }
-  };
-
   var REGION_TEXT = {
     rect: '右下矩形',
     row: '行',
@@ -130,16 +123,6 @@
 
   function cellKey(r, c) {
     return r + ',' + c;
-  }
-
-  function sameCellSet(a, b) {
-    if (a.length !== b.length) return false;
-    var sa = new Set(), sb = new Set(), i;
-    for (i = 0; i < a.length; i++) sa.add(cellKey(a[i][0], a[i][1]));
-    for (i = 0; i < b.length; i++) sb.add(cellKey(b[i][0], b[i][1]));
-    var same = true;
-    sa.forEach(function (k) { if (!sb.has(k)) same = false; });
-    return same;
   }
 
   /* ==================================================================== *
@@ -224,22 +207,8 @@
   }
 
   /* ==================================================================== *
-   * 4. 区域几何（论文正文口径：阵列空间）
+   * 4. 区域几何
    * ==================================================================== */
-  function buildRegionCells(type, N, m, n) {
-    var cells = [], r, c;
-    if (type === 'cell') {
-      cells.push([m, n]);
-    } else if (type === 'row') {
-      for (c = n; c < N; c++) cells.push([m, c]);
-    } else if (type === 'column') {
-      for (r = m; r < N; r++) cells.push([r, n]);
-    } else if (type === 'rect') {
-      for (r = m; r < N; r++) for (c = n; c < N; c++) cells.push([r, c]);
-    }
-    return cells;
-  }
-
   function classifyCells(cells) {
     var len = cells.length;
     if (len === 0) return 'none';
@@ -274,18 +243,6 @@
     if (r0 === 0 && c0 > 0) return '右侧整块（全高）';
     if (c0 === 0 && r0 > 0) return '下侧整块';
     return REGION_TEXT.rect;
-  }
-
-  function paperRegion(opts) {
-    var o = opts || {};
-    var N = clampInt(o.N, 8, 1, 64);
-    var m = clampInt(o.m, 2, 0, N - 1);
-    var n = clampInt(o.n, 3, 0, N - 1);
-    var dataflow = DATAFLOWS.indexOf(o.dataflow) >= 0 ? o.dataflow : 'WS';
-    var register = REGISTERS.indexOf(o.register) >= 0 ? o.register : 'input';
-    var type = PAPER_SHAPES[dataflow][register];
-    var cells = buildRegionCells(type, N, m, n);
-    return { type: type, cells: cells, p: cells.length, text: describeRegion(cells, N) };
   }
 
   /* ==================================================================== *
@@ -676,16 +633,6 @@
       text: describeRegion(cells, N)
     };
 
-    /* ---- 论文正文口径（阵列空间）对照 ---- */
-    var paperBase = paperRegion({ N: N, m: fault.m, n: fault.n, dataflow: dataflow, register: fault.register });
-    var paper = {
-      type: paperBase.type,
-      cells: paperBase.cells,
-      p: paperBase.p,
-      text: paperBase.text,
-      matches: sameCellSet(dirtyCells, paperBase.cells)
-    };
-
     var log = faultyPass.log;
     if (o.values && !values) {
       log.unshift({ t: 0, text: 'values 维度不合法（需要 A、B 均为 N×N），已回退到 seed 生成数据。' });
@@ -716,7 +663,6 @@
       delta: { abs: abs, rel: rel },
       affected: affected,
       affectedPEs: affectedPEs,
-      paper: paper,
       metrics: metrics,
       log: log,
       usedSeed: seed,
@@ -972,7 +918,6 @@
     REGISTERS: REGISTERS,
     applyStuckAt: applyStuckAt,
     bitField: bitField,
-    paperRegion: paperRegion,
     classifyCells: classifyCells,
     describeRegion: describeRegion,
     simulate: simulate,
