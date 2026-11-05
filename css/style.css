@@ -722,3 +722,154 @@ input[type="range"].range::-moz-range-thumb {
   .tiling-wrap { width: 100%; max-width: 280px; }
   .col-left .control-panel { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* =========================================================================
+ * 视觉风格切换：engine（深色工程风）/ paper（论文插图风）
+ * paper 参考：白底、衬线字体、细线坐标轴感、无阴影/发光、Okabe–Ito 配色、
+ * 面板标号 (a)(b)(c) 与 Fig. 1 图注（Nature / LaTeX 论文图的通用做法）。
+ * ======================================================================= */
+.style-switch {
+  display: inline-flex; align-items: center; margin-right: 10px;
+  border: 1px solid var(--line); border-radius: 999px; overflow: hidden;
+  background: rgba(255, 255, 255, .04);
+}
+.ss-label { font-size: 9.5px; color: var(--muted-2); padding: 0 8px; letter-spacing: .06em; }
+.ss-btn {
+  appearance: none; border: 0; background: transparent; color: var(--muted);
+  font-size: 11px; line-height: 1; padding: 6px 11px; cursor: pointer;
+  font-family: inherit;
+}
+.ss-btn:hover { color: var(--text); }
+.ss-btn.is-on { background: var(--cyan); color: #04121a; font-weight: 600; }
+
+.fig-caption { display: none; }
+.fig-tag { display: none; }
+
+/* ---------- 论文风 ---------- */
+html.style-paper {
+  --bg: #ffffff; --bg-2: #ffffff; --panel: #ffffff; --panel-2: #fbfbf9; --card: #ffffff;
+  --line: #111111; --line-soft: #d6d6d2; --text: #111111; --muted: #3d3d3d; --muted-2: #666666;
+  --cyan: #0072B2; --blue: #0072B2; --amber: #E69F00; --red: #D55E00;
+  --green: #009E73; --purple: #CC79A7;
+  --font: "Times New Roman", "Nimbus Roman", "Songti SC", "SimSun", Georgia, serif;
+  --mono: "Courier New", "Cascadia Mono", Consolas, monospace;
+  color-scheme: light;
+  background: #ffffff;
+}
+html.style-paper body { background: #ffffff !important; color: #111; }
+html.style-paper * { box-shadow: none !important; }
+
+html.style-paper .topbar { background: none !important; border-bottom: 1px solid #111; }
+html.style-paper .brand h1 {
+  background: none !important; -webkit-text-fill-color: #111; color: #111;
+  font-family: var(--font); font-weight: 700; letter-spacing: 0;
+}
+html.style-paper .subtitle { color: #333; font-style: italic; }
+html.style-paper .engine-status {
+  background: #fff !important; color: #111; border: 1px solid #111; border-radius: 0 !important;
+}
+html.style-paper .engine-status .dot { background: #009E73 !important; }
+html.style-paper .engine-status.loading .dot { background: #E69F00 !important; }
+html.style-paper .engine-status.bad .dot { background: #D55E00 !important; }
+
+html.style-paper .style-switch { background: #fff; border: 1px solid #111; border-radius: 0; }
+html.style-paper .ss-label { color: #444; }
+html.style-paper .ss-btn { color: #333; border-radius: 0; }
+html.style-paper .ss-btn.is-on { background: #111; color: #fff; }
+
+html.style-paper .fig-caption {
+  display: block; margin: 10px 18px 0; max-width: 1180px;
+  font-family: var(--font); font-size: 13px; line-height: 1.55; color: #111;
+}
+html.style-paper .fig-meta { color: #444; font-style: italic; }
+html.style-paper .fig-tag {
+  display: inline; margin-right: 6px; color: #111;
+  font-family: var(--font); font-weight: 700; font-size: 13px;
+}
+
+html.style-paper .panel {
+  background: #fff !important; border: 1px solid #c9c9c4; border-radius: 0 !important;
+}
+html.style-paper .panel-head { border-bottom: 1px solid #111; }
+html.style-paper .panel-head h2 {
+  color: #111 !important; -webkit-text-fill-color: #111 !important;
+  font-family: var(--font); font-weight: 700; letter-spacing: 0;
+}
+html.style-paper .panel-head h2 .cap-sub {
+  color: #555 !important; -webkit-text-fill-color: #555 !important;
+}
+html.style-paper .sec-title { color: #111 !important; -webkit-text-fill-color: #111 !important; }
+html.style-paper .hint { color: #333 !important; }
+html.style-paper .panel-head h2::before {
+  background: #111 !important; width: 2px; border-radius: 0;
+}
+html.style-paper .cap-sub { color: #444; font-family: var(--font); font-style: italic; }
+html.style-paper .chip, html.style-paper .badge {
+  background: #fff !important; border: 1px solid #111 !important; color: #111 !important;
+  border-radius: 0 !important; font-family: var(--mono);
+}
+
+html.style-paper .metric {
+  background: #fff !important; border: 1px solid #d6d6d2 !important; border-radius: 0 !important;
+}
+html.style-paper .m-val { color: #111 !important; font-family: var(--font); }
+html.style-paper .m-label, html.style-paper .m-sub,
+html.style-paper .hint, html.style-paper .sec-title { color: #333; }
+html.style-paper .sec-title {
+  font-family: var(--font); letter-spacing: 0; text-transform: none;
+  border-left: 0; padding-left: 0; color: #111;
+}
+
+html.style-paper .seg { border: 1px solid #111; border-radius: 0; overflow: hidden; }
+html.style-paper .seg-btn {
+  background: #fff !important; color: #111 !important; border: 0;
+  border-right: 1px solid #d6d6d2; border-radius: 0 !important;
+}
+html.style-paper .seg-btn:last-child { border-right: 0; }
+html.style-paper .seg-btn span { color: #444 !important; }
+html.style-paper .seg-btn.active { background: #111 !important; color: #fff !important; }
+html.style-paper .seg-btn.active b, html.style-paper .seg-btn.active span { color: #fff !important; }
+
+html.style-paper .btn {
+  background: #fff !important; color: #111 !important; border: 1px solid #111 !important;
+  border-radius: 0 !important;
+}
+html.style-paper .btn:hover { background: #f2f2f0 !important; }
+html.style-paper .btn.active { background: #111 !important; color: #fff !important; }
+html.style-paper .num-input, html.style-paper .mini-label { background: #fff; color: #111; }
+html.style-paper .range { accent-color: #0072B2; }
+html.style-paper .field-tag {
+  background: #fff !important; border: 1px solid #111 !important; color: #111 !important;
+  border-radius: 0 !important;
+}
+html.style-paper .warn-bar {
+  background: #fff7e6 !important; border: 1px solid #E69F00 !important;
+  color: #111 !important; border-radius: 0 !important;
+}
+html.style-paper .legend-inline, html.style-paper .lg-item { color: #333; font-family: var(--font); }
+html.style-paper .sw-a { background: #0072B2; }
+html.style-paper .sw-w { background: #009E73; }
+html.style-paper .sw-s { background: #D55E00; }
+html.style-paper .sw-fault { background: #fff; border: 1.5px solid #111; }
+html.style-paper .sw-dirty { background: transparent; border: 2px solid #0072B2; }
+html.style-paper .sw-affected { background: #D55E00; }
+html.style-paper .sw-affected-box { border: 1.5px solid #D55E00; }
+html.style-paper .legend-bar {
+  border: 1px solid #111; border-radius: 0;
+  background: linear-gradient(90deg, #440154 0%, #482878 14%, #3e4a89 28%, #31688e 42%, #26828e 56%, #1f9e89 68%, #35b779 80%, #b5de2b 92%, #fde725 100%);
+}
+html.style-paper .legend-sep { background: #111; }
+html.style-paper .legend-note { color: #444; }
+html.style-paper .legend-empty {
+  background: #fff !important; color: #111 !important; border: 1px dashed #111;
+  border-radius: 0 !important;
+}
+html.style-paper .notes-panel { border: 1px solid #c9c9c4; }
+html.style-paper .notes-grid h3 { font-family: var(--font); color: #111; }
+html.style-paper .notes-grid p, html.style-paper code { color: #222; }
+html.style-paper .tooltip, html.style-paper .hover-read {
+  background: #fff !important; color: #111 !important; border: 1px solid #111 !important;
+  border-radius: 0 !important;
+}
+html.style-paper canvas { background: #fff; }
+html.style-paper ::selection { background: #cfe3f3; }

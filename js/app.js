@@ -33,6 +33,101 @@
    * ======================================================================= */
   var JS_FONT = '"Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif';
   var JS_MONO = '"Cascadia Mono", Consolas, ui-monospace, monospace';
+  var JS_SERIF = '"Times New Roman", "Nimbus Roman", "Songti SC", "SimSun", Georgia, serif';
+  var JS_SERIF_MONO = '"Courier New", "Cascadia Mono", Consolas, monospace';
+
+  /* =========================================================================
+   * 视觉风格：engine（现在的深色工程风）/ paper（论文插图风）
+   * 论文风参考：白底、衬线字体、细坐标轴、无阴影/发光、Okabe–Ito 色盲安全配色、
+   * 面板标号 (a)(b)(c) 与图注。切换只改变观感，不改任何数值。
+   * ======================================================================= */
+  var STYLE = { paper: false };
+  var STYLE_KEY = 'sa-style';
+
+  function isPaper() { return STYLE.paper; }
+  function fontSans() { return isPaper() ? JS_SERIF : JS_FONT; }
+  function fontMono() { return isPaper() ? JS_SERIF_MONO : JS_MONO; }
+
+  // Okabe–Ito 色盲安全色板（Wong 2011）
+  // blue #0072B2 · orange #E69F00 · vermillion #D55E00 · bluish green #009E73 · sky #56B4E9
+  function palette() {
+    if (!isPaper()) {
+      return {
+        cellInactive: [12, 20, 33], cellActive: [34, 110, 158],
+        cellEdge: 'rgba(64, 92, 134, 0.5)', cellRadius: 0.10,
+        pathTint: [150, 40, 45], pathMix: 0.30, activityAmp: 0.90,
+        faultOn: [188, 44, 48], faultOff: [146, 30, 34], faultEdge: '#f5b942',
+        dirtyOn: 'rgba(255, 110, 114, 0.88)', dirtyOff: 'rgba(198, 46, 52, 0.72)',
+        arrowA: 'rgba(125, 211, 252, 0.6)', arrowW: 'rgba(253, 164, 175, 0.6)',
+        aCol: '#9adcff', wCol: '#cbb9ff', sCol: '#ffb0b8',
+        textMuted: 'rgba(214, 227, 245, 0.5)', cellText: 'rgba(232, 242, 255, 0.92)',
+        cellTextDirty: '#ffe3e4', affectedBar: 'rgba(255, 90, 95, 0.95)',
+        hover: 'rgba(255, 255, 255, 0.9)',
+        emptyText: 'rgba(120, 140, 168, 0.75)',
+        emptyBg: 'rgb(9, 14, 24)', emptyDash: 'rgba(48, 66, 94, 0.9)',
+        emptyLine1: 'rgba(160, 178, 200, 0.95)', emptyLine2: 'rgba(107, 125, 151, 0.95)',
+        heatStops: [[10, 16, 28], [20, 58, 120], [37, 99, 235], [124, 58, 237], [219, 39, 119], [249, 115, 22], [253, 224, 71]],
+        valZero: [15, 25, 41], valPos: [249, 115, 22], valNeg: [59, 130, 246],
+        matrixBg: null, matrixGrid: null,
+        textOnDark: 'rgba(12, 16, 24, 0.92)', textOnLight: 'rgba(236, 244, 255, 0.92)',
+        affCell: 'rgba(56, 217, 245, 0.6)', affBox: '#38d9f5'
+      };
+    }
+    return {
+      cellInactive: [255, 255, 255], cellActive: [0, 114, 178],
+      cellEdge: 'rgba(0, 0, 0, 0.35)', cellRadius: 0,
+      pathTint: [213, 94, 0], pathMix: 0.16, activityAmp: 0.42,
+      faultOn: [213, 94, 0], faultOff: [213, 94, 0], faultEdge: '#111111',
+      dirtyOn: 'rgba(0, 114, 178, 0.95)', dirtyOff: 'rgba(0, 114, 178, 0.75)',
+      arrowA: 'rgba(0, 0, 0, 0.45)', arrowW: 'rgba(0, 0, 0, 0.45)',
+      aCol: '#005A8D', wCol: '#007A5A', sCol: '#B34700',
+      textMuted: 'rgba(17, 17, 17, 0.72)', cellText: '#111111',
+      cellTextDirty: '#111111', affectedBar: '#D55E00',
+      hover: '#000000',
+      emptyText: 'rgba(17, 17, 17, 0.6)',
+      emptyBg: '#ffffff', emptyDash: 'rgba(0, 0, 0, 0.45)',
+      emptyLine1: '#111111', emptyLine2: '#444444',
+      // viridis（色盲安全、印刷友好）作为 |ΔC| 的连续色标
+      heatStops: [[68, 1, 84], [72, 40, 120], [62, 74, 137], [49, 104, 142], [38, 130, 142], [31, 158, 137], [53, 183, 121], [109, 205, 89], [180, 222, 44], [253, 231, 37]],
+      valZero: [255, 255, 255], valPos: [0, 114, 178], valNeg: [213, 94, 0],
+      matrixBg: '#ffffff', matrixGrid: 'rgba(0, 0, 0, 0.12)',
+      textOnDark: '#111111', textOnLight: '#ffffff',
+      affCell: 'rgba(213, 94, 0, 0.9)', affBox: '#D55E00'
+    };
+  }
+
+  function luminance(c) {
+    return (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255;
+  }
+  function pickTextColor(c) {
+    return luminance(c) > 0.55 ? '#111111' : '#ffffff';
+  }
+
+  function applyStyle(paper, noRender) {
+    STYLE.paper = !!paper;
+    document.documentElement.classList.toggle('style-paper', STYLE.paper);
+    try { localStorage.setItem(STYLE_KEY, STYLE.paper ? 'paper' : 'engine'); } catch (e) { /* ignore */ }
+    var btns = document.querySelectorAll('.ss-btn[data-style]');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('is-on', btns[i].getAttribute('data-style') === (STYLE.paper ? 'paper' : 'engine'));
+      btns[i].setAttribute('aria-pressed', btns[i].classList.contains('is-on') ? 'true' : 'false');
+    }
+    if (!noRender && typeof renderAll === 'function') renderAll();
+  }
+
+  function initStyle() {
+    var saved = 'engine';
+    try { saved = localStorage.getItem(STYLE_KEY) || 'engine'; } catch (e) { /* ignore */ }
+    applyStyle(saved === 'paper', true);
+    var btns = document.querySelectorAll('.ss-btn[data-style]');
+    for (var i = 0; i < btns.length; i++) {
+      (function (btn) {
+        btn.addEventListener('click', function () {
+          applyStyle(btn.getAttribute('data-style') === 'paper');
+        });
+      })(btns[i]);
+    }
+  }
   var TAU = Math.PI * 2;
 
   function $(id) { return document.getElementById(id); }
@@ -431,7 +526,6 @@
   /* =========================================================================
    * §4 Render.Array
    * ======================================================================= */
-  var BG_INACTIVE = [12, 20, 33];
   var ACCENT_FILL = [30, 96, 138];
 
   function currentCycleObj() {
@@ -532,96 +626,98 @@
         var pe = map ? map[r][c] : null;
         var val = pe ? num(pe[focus]) : null;
 
+        var P = palette();
         var t = 0;
         var act = pe ? cellActivity(pe) : null;
         if (act !== null && logMax > 0) t = clamp(Math.log10(1 + act) / logMax, 0, 1);
-        var fill = mixc(BG_INACTIVE, [34, 110, 158], Math.pow(t, 0.60) * 0.9);
+        var fill = mixc(P.cellInactive, P.cellActive, Math.pow(t, 0.60) * P.activityAmp);
 
-        /* v2：affectedPEs = 累加器被污染的 PE（阵列空间），给整格加一层红调，便于一眼看出形状 */
+        /* v2：affectedPEs = 累加器被污染的 PE（阵列空间），给整格加一层色，便于一眼看出形状 */
         var isPath = !!(path.set && path.set[r + ',' + c]);
-        if (isPath) fill = mixc(fill, [150, 40, 45], 0.30);
+        if (isPath) fill = mixc(fill, P.pathTint, P.pathMix);
 
-        /* v1.1：faulted = 注入瞬间（整格红闪，仅标在故障 PE 上）；dirty = 本 cycle 污染（红环） */
+        /* faulted = 注入瞬间（仅标在故障 PE 上）；dirty = 本 cycle 污染（描边） */
         var dirty = !!(pe && pe.dirty);
         var faulted = !!(pe && pe.faulted) && (r === state.m && c === state.n);
-        if (faulted) fill = pulseOn ? [188, 44, 48] : [146, 30, 34];
+        if (faulted) fill = pulseOn ? P.faultOn : P.faultOff;
 
-        roundRect(ctx, x, y, cell, cell, Math.max(2, cell * 0.10));
+        var rad = Math.max(0, cell * P.cellRadius);
+        roundRect(ctx, x, y, cell, cell, rad);
         ctx.fillStyle = rgba(fill, 1);
         ctx.fill();
         ctx.lineWidth = 1;
-        ctx.strokeStyle = 'rgba(64, 92, 134, 0.5)';
+        ctx.strokeStyle = P.cellEdge;
         ctx.stroke();
 
-        /* 本 cycle 被污染：红色脉冲描边 */
+        /* 本 cycle 被污染：脉冲描边 */
         if (dirty && !faulted) {
           ctx.save();
-          ctx.strokeStyle = pulseOn ? 'rgba(255, 110, 114, 0.88)' : 'rgba(198, 46, 52, 0.72)';
+          ctx.strokeStyle = pulseOn ? P.dirtyOn : P.dirtyOff;
           ctx.lineWidth = Math.max(1.2, Math.min(2.0, cell * 0.06));
-          roundRect(ctx, x + 1.4, y + 1.4, cell - 2.8, cell - 2.8, Math.max(2, cell * 0.10));
+          roundRect(ctx, x + 1.4, y + 1.4, cell - 2.8, cell - 2.8, rad);
           ctx.stroke();
           ctx.restore();
         }
 
-        /* 数据流动箭头：只画在阵列边界（左列 / 顶行），避免每格都堆箭头 */
+        /* 数据流动箭头：只画在阵列边界（左列 / 顶行） */
         if (pe && cell >= 20) {
           var fl = FLOWS[state.dataflow] || FLOWS.WS;
-          if (fl.right && c === 0) drawTri(ctx, x + cell * 0.09, y + cell * 0.5, 'right', cell * 0.06, 'rgba(125, 211, 252, 0.6)');
-          if (fl.down && r === 0) drawTri(ctx, x + cell * 0.5, y + cell * 0.09, 'down', cell * 0.06, 'rgba(253, 164, 175, 0.6)');
+          if (fl.right && c === 0) drawTri(ctx, x + cell * 0.09, y + cell * 0.5, 'right', cell * 0.06, P.arrowA);
+          if (fl.down && r === 0) drawTri(ctx, x + cell * 0.5, y + cell * 0.09, 'down', cell * 0.06, P.arrowW);
         }
 
         /* 数值文字 */
         if (mode === 'three' && pe) {
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.font = clamp(cell / 4.8, 6.5, 10).toFixed(1) + 'px ' + JS_MONO;
+          ctx.font = clamp(cell / 4.8, 6.5, 10).toFixed(1) + 'px ' + fontMono();
           var lines = [
-            { k: 'a', v: num(pe.a), col: '#9adcff' },
-            { k: 'w', v: num(pe.w), col: '#cbb9ff' },
-            { k: 's', v: num(pe.s), col: '#ffb0b8' }
+            { k: 'a', v: num(pe.a), col: P.aCol },
+            { k: 'w', v: num(pe.w), col: P.wCol },
+            { k: 's', v: num(pe.s), col: P.sCol }
           ];
           for (var li = 0; li < 3; li++) {
             var L = lines[li];
-            ctx.fillStyle = (L.k === focus) ? L.col : 'rgba(214, 227, 245, 0.5)';
+            ctx.fillStyle = (L.k === focus) ? L.col : P.textMuted;
             ctx.fillText(L.k + ' ' + shortNum(L.v, 5), x + cell / 2, y + cell * (0.24 + li * 0.26), cell - 4);
           }
         } else if (mode === 'one' && pe && val !== null) {
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.font = clamp(cell * 0.32, 7, 12).toFixed(1) + 'px ' + JS_MONO;
-          ctx.fillStyle = (dirty || faulted) ? '#ffe3e4' : 'rgba(232, 242, 255, 0.92)';
+          ctx.font = clamp(cell * 0.32, 7, 12).toFixed(1) + 'px ' + fontMono();
+          ctx.fillStyle = pickTextColor(fill);
           ctx.fillText(shortNum(val, 6), x + cell / 2, y + cell / 2, cell - 4);
         }
 
-        /* 故障 PE：琥珀色描边 + 右上角标 */
+        /* 故障 PE：描边 + 右上角标 */
         if (r === state.m && c === state.n) {
           ctx.save();
-          ctx.strokeStyle = '#f5b942';
+          ctx.strokeStyle = P.faultEdge;
           ctx.lineWidth = Math.max(1.5, Math.min(2.4, cell * 0.08));
-          roundRect(ctx, x + 1, y + 1, cell - 2, cell - 2, Math.max(2, cell * 0.10));
+          roundRect(ctx, x + 1, y + 1, cell - 2, cell - 2, rad);
           ctx.stroke();
           ctx.beginPath();
           ctx.moveTo(x + cell - tri, y + 2);
           ctx.lineTo(x + cell - 2, y + 2);
           ctx.lineTo(x + cell - 2, y + tri);
           ctx.closePath();
-          ctx.fillStyle = '#f5b942';
+          ctx.fillStyle = P.faultEdge;
           ctx.fill();
           ctx.restore();
         }
 
-        /* 污染路径 PE（affectedPEs）：底部红条（不压文字） */
+        /* 污染路径 PE（affectedPEs）：底部色条（不压文字） */
         if (isPath) {
-          ctx.fillStyle = 'rgba(255, 90, 95, 0.95)';
+          ctx.fillStyle = P.affectedBar;
           ctx.fillRect(x + Math.max(2, cell * 0.12), y + cell - Math.max(2.5, cell * 0.07),
             cell - Math.max(4, cell * 0.24), Math.max(2, cell * 0.05));
         }
 
         if (hoverPE && hoverPE.r === r && hoverPE.c === c) {
           ctx.save();
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+          ctx.strokeStyle = P.hover;
           ctx.lineWidth = 1.6;
-          roundRect(ctx, x + 1, y + 1, cell - 2, cell - 2, Math.max(2, cell * 0.10));
+          roundRect(ctx, x + 1, y + 1, cell - 2, cell - 2, rad);
           ctx.stroke();
           ctx.restore();
         }
@@ -631,8 +727,8 @@
     if (!map) {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = '12px ' + JS_FONT;
-      ctx.fillStyle = 'rgba(147, 163, 189, 0.9)';
+      ctx.font = '12px ' + fontSans();
+      ctx.fillStyle = palette().emptyText;
       ctx.fillText('模型未返回逐周期状态（cycles）', size / 2, size - 16, size - 24);
       setTxt('array-hover', '⚠ 模型未返回 cycles，阵列动画不可用');
     } else if (!hoverPE) {
@@ -672,26 +768,27 @@
   /* =========================================================================
    * §5 Render.Matrix
    * ======================================================================= */
-  var HEAT_STOPS = [
-    [10, 16, 28], [20, 58, 120], [37, 99, 235], [124, 58, 237],
-    [219, 39, 119], [249, 115, 22], [253, 224, 71]
-  ];
-  var VAL_POS = [249, 115, 22];
-  var VAL_NEG = [59, 130, 246];
-  var VAL_ZERO = [15, 25, 41];
-
-  function heatColor(t) {
+  /* 色标：engine = 彩虹系；paper = viridis（色盲安全）+ 蓝/橙发散 */
+  function heatRGB(t) {
+    var stops = palette().heatStops;
     t = clamp(t, 0, 1);
-    var n = HEAT_STOPS.length - 1;
+    var n = stops.length - 1;
     var f = t * n;
     var i = Math.floor(f);
-    if (i >= n) return rgba(HEAT_STOPS[n], 1);
-    return rgba(mixc(HEAT_STOPS[i], HEAT_STOPS[i + 1], f - i), 1);
+    if (i >= n) return stops[n].slice();
+    return mixc(stops[i], stops[i + 1], f - i);
   }
-  function valueColor(t) {
+  function heatColor(t) {
+    return rgba(heatRGB(t), 1);
+  }
+  function valueRGB(t) {
+    var P = palette();
     t = clamp(t, -1, 1);
     var k = Math.pow(Math.abs(t), 0.72);
-    return t >= 0 ? rgba(mixc(VAL_ZERO, VAL_POS, k), 1) : rgba(mixc(VAL_ZERO, VAL_NEG, k), 1);
+    return t >= 0 ? mixc(P.valZero, P.valPos, k) : mixc(P.valZero, P.valNeg, k);
+  }
+  function valueColor(t) {
+    return rgba(valueRGB(t), 1);
   }
 
   /* 金标准 / 故障 C 的配色：按两张图共同的 min–max 归一（仅影响观感，不改任何数据）。
@@ -809,34 +906,37 @@
     var ctx = ctxFor(canvas, w, h);
     ctx.clearRect(0, 0, w, h);
 
+    var P0 = palette();
+
     if (!mat) {
       matGeo[canvas.id] = null;
-      ctx.fillStyle = 'rgba(120, 140, 168, 0.75)';
-      ctx.font = '12px ' + JS_FONT;
+      if (P0.matrixBg) { ctx.fillStyle = P0.matrixBg; ctx.fillRect(0, 0, w, h); }
+      ctx.fillStyle = P0.emptyText;
+      ctx.font = '12px ' + fontSans();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('无数据', w / 2, h / 2);
       return;
     }
 
-    /* |ΔC| 空态：深色底 + 中性文案，不画色块、不画 affected 框 */
+    /* |ΔC| 空态：中性底 + 说明，不画色块、不画 affected 框 */
     if (kind === 'heat' && errState.none) {
       matGeo[canvas.id] = null;
-      ctx.fillStyle = 'rgb(9, 14, 24)';
+      ctx.fillStyle = P0.emptyBg;
       ctx.fillRect(0, 0, w, h);
       ctx.save();
       ctx.setLineDash([4, 4]);
-      ctx.strokeStyle = 'rgba(48, 66, 94, 0.9)';
+      ctx.strokeStyle = P0.emptyDash;
       ctx.lineWidth = 1;
       ctx.strokeRect(6.5, 6.5, w - 13, h - 13);
       ctx.restore();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(160, 178, 200, 0.95)';
-      ctx.font = '10.5px ' + JS_FONT;
+      ctx.fillStyle = P0.emptyLine1;
+      ctx.font = '10.5px ' + fontSans();
       ctx.fillText('无数值误差（被完全掩蔽）', w / 2, h / 2 - 8, w - 16);
-      ctx.fillStyle = 'rgba(107, 125, 151, 0.95)';
-      ctx.font = '9px ' + JS_MONO;
+      ctx.fillStyle = P0.emptyLine2;
+      ctx.font = '9px ' + fontMono();
       ctx.fillText('max|ΔC| = ' + fmtSig(errState.maxD, 3) + ' < 容差', w / 2, h / 2 + 10, w - 16);
       return;
     }
@@ -852,6 +952,8 @@
     var oy = (h - (cell * rows + gap * (rows - 1))) / 2;
     matGeo[canvas.id] = { ox: ox, oy: oy, cell: cell, gap: gap, rows: rows, cols: cols, kind: kind };
 
+    if (P0.matrixBg) { ctx.fillStyle = P0.matrixBg; ctx.fillRect(0, 0, w, h); }
+
     var maxV = (kind === 'heat') ? (maxAbsOf(mat) || 1) : 0;
     var showText = cell >= 15;
 
@@ -864,15 +966,19 @@
         if (v === null) t = 0;
         else if (kind === 'heat') t = clamp(v / (maxV || 1), 0, 1);
         else t = valueT(v, sharedMax);
-        var color = (kind === 'heat') ? heatColor(Math.pow(t, 0.62)) : valueColor(t);
-        ctx.fillStyle = color;
+        var rgb = (kind === 'heat') ? heatRGB(Math.pow(t, 0.62)) : valueRGB(t);
+        ctx.fillStyle = rgba(rgb, 1);
         ctx.fillRect(x, y, cell, cell);
+        if (P0.matrixGrid) {
+          ctx.strokeStyle = P0.matrixGrid;
+          ctx.lineWidth = 0.6;
+          ctx.strokeRect(x + 0.3, y + 0.3, cell - 0.6, cell - 0.6);
+        }
 
         if (showText && v !== null) {
           if (kind === 'heat' && !(v > 0)) continue;
-          ctx.font = (kind === 'heat' ? 'bold ' : '') + clamp(cell * 0.34, 7, 11).toFixed(1) + 'px ' + JS_MONO;
-          var bright = kind === 'heat' && Math.pow(clamp(t, 0, 1), 0.62) > 0.55;
-          ctx.fillStyle = bright ? 'rgba(12, 16, 24, 0.92)' : 'rgba(236, 244, 255, 0.92)';
+          ctx.font = (kind === 'heat' ? 'bold ' : '') + clamp(cell * 0.34, 7, 11).toFixed(1) + 'px ' + fontMono();
+          ctx.fillStyle = pickTextColor(rgb);
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(shortNum(v, 6), x + cell / 2, y + cell / 2, cell - 3);
@@ -886,13 +992,13 @@
         var p = lastAff.list[i];
         var px = ox + p[1] * (cell + gap);
         var py = oy + p[0] * (cell + gap);
-        ctx.strokeStyle = 'rgba(56, 217, 245, 0.6)';
+        ctx.strokeStyle = P0.affCell;
         ctx.lineWidth = 1;
         ctx.strokeRect(px + 0.5, py + 0.5, cell - 1, cell - 1);
       }
       if (lastAff.bbox) {
         var b = lastAff.bbox;
-        ctx.strokeStyle = '#38d9f5';
+        ctx.strokeStyle = P0.affBox;
         ctx.lineWidth = 1.8;
         ctx.strokeRect(
           ox + b.c0 * (cell + gap) - 1.5,
@@ -904,7 +1010,7 @@
     }
 
     if (hoverCell && hoverCell.r < rows && hoverCell.c < cols) {
-      ctx.strokeStyle = '#ffffff';
+      ctx.strokeStyle = P0.hover;
       ctx.lineWidth = 1.8;
       ctx.strokeRect(
         ox + hoverCell.c * (cell + gap) + 0.5,
@@ -1036,12 +1142,14 @@
     var w = canvas.clientWidth || (canvas.parentNode ? canvas.parentNode.clientWidth : 0) || 260;
     var h = w;
     var ctx = ctxFor(canvas, w, h);
+    var P = palette();
     ctx.clearRect(0, 0, w, h);
+    if (P.matrixBg) { ctx.fillStyle = P.matrixBg; ctx.fillRect(0, 0, w, h); }
 
     var dat = matrixData();
     if (!dat.delta) {
-      ctx.fillStyle = 'rgba(120, 140, 168, 0.75)';
-      ctx.font = '12px ' + JS_FONT;
+      ctx.fillStyle = P.emptyText;
+      ctx.font = '12px ' + fontSans();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('无数据', w / 2, h / 2);
@@ -1049,18 +1157,18 @@
     }
     /* 与 |ΔC| 热图保持一致：完全掩蔽时不展示噪声块的"块级重复" */
     if (errState.none) {
-      ctx.fillStyle = 'rgb(9, 14, 24)';
+      ctx.fillStyle = P.emptyBg;
       ctx.fillRect(0, 0, w, h);
       ctx.save();
       ctx.setLineDash([4, 4]);
-      ctx.strokeStyle = 'rgba(48, 66, 94, 0.9)';
+      ctx.strokeStyle = P.emptyDash;
       ctx.lineWidth = 1;
       ctx.strokeRect(6.5, 6.5, w - 13, h - 13);
       ctx.restore();
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(160, 178, 200, 0.95)';
-      ctx.font = '10.5px ' + JS_FONT;
+      ctx.fillStyle = P.emptyLine1;
+      ctx.font = '10.5px ' + fontSans();
       ctx.fillText('无数值误差，无块级重复可展示', w / 2, h / 2, w - 20);
       return;
     }
@@ -1082,7 +1190,7 @@
             var t = Math.pow(clamp(v / maxD, 0, 1), 0.62);
             var x = ox + (bc * N + c) * (cell + gap);
             var y = oy + (br * N + r) * (cell + gap);
-            ctx.fillStyle = v > 0 ? heatColor(t) : 'rgb(16, 26, 43)';
+            ctx.fillStyle = v > 0 ? heatColor(t) : rgba(P.valZero, 1);
             ctx.fillRect(x, y, cell, cell);
           }
         }
@@ -1095,7 +1203,7 @@
     var endY = oy + M * (cell + gap) - gap;
     ctx.save();
     ctx.setLineDash([3, 3]);
-    ctx.strokeStyle = 'rgba(56, 217, 245, 0.5)';
+    ctx.strokeStyle = P.affCell;
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(midX, oy); ctx.lineTo(midX, endY);
@@ -1104,8 +1212,8 @@
     ctx.restore();
 
     if (cell * N > 56) {
-      ctx.font = '9px ' + JS_MONO;
-      ctx.fillStyle = 'rgba(147, 163, 189, 0.8)';
+      ctx.font = '9px ' + fontMono();
+      ctx.fillStyle = P.emptyText;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       var lab = ['B00', 'B01', 'B10', 'B11'], k = 0;
@@ -1150,6 +1258,13 @@
 
     var usedSeed = num(lastResult && lastResult.usedSeed);
     setTxt('seed-chip', lastResult ? ('seed ' + (usedSeed === null ? state.seed : usedSeed)) : 'seed —');
+
+    var figMeta = $('fig-meta');
+    if (figMeta) {
+      figMeta.textContent = 'N = ' + state.N + ', PE(' + state.m + ',' + state.n + '), bit '
+        + state.bit + ' · stuck-at-' + state.dir + ', seed '
+        + (usedSeed === null ? state.seed : usedSeed);
+    }
 
     var banner = $('mask-banner');
     if (banner) banner.hidden = !(lastResult && mv.masked);
@@ -1692,6 +1807,7 @@
   }
 
   function boot() {
+    initStyle();
     bindControls();
     syncControlsFromState();
     renderAll();               /* 先画占位，保证绝不白屏 */

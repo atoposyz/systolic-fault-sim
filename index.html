@@ -20,10 +20,21 @@
     <h1>脉动阵列错误传播模拟器</h1>
     <p class="subtitle">基于论文的 SA 微架构传播模型 · 单比特 stuck-at 故障的逐周期真实数值仿真</p>
   </div>
+  <div class="style-switch" role="group" aria-label="视觉风格">
+    <span class="ss-label">风格</span>
+    <button type="button" class="ss-btn is-on" data-style="engine" aria-pressed="true">工程</button>
+    <button type="button" class="ss-btn" data-style="paper" aria-pressed="false">论文</button>
+  </div>
   <div class="engine-status" id="engine-status">
     <span class="dot"></span><span id="engine-text">正在加载仿真引擎…</span>
   </div>
 </header>
+
+<p class="fig-caption" id="fig-caption">
+  <b>Fig. 1</b> | 脉动阵列上的单比特 stuck-at 故障传播。阵列面板标出累加器被污染的 PE（阵列空间，
+  归约下标 r/c），输出面板标出数值算错的 C 元素（输出空间）；WS/IS 下 psum 流经每个 PE，
+  因此后者覆盖该列/行的全部输出行。 <span class="fig-meta" id="fig-meta">N = 8, PE(2,3), bit 25 · stuck-at-1, seed 37</span>
+</p>
 
 <main class="layout">
 
@@ -128,6 +139,7 @@
 
     <section class="panel array-panel">
       <div class="panel-head">
+        <span class="fig-tag">(a)</span>
         <h2>阵列动画<span class="cap-sub">阵列空间 · affectedPEs</span></h2>
         <div class="head-right">
           <span class="chip" id="array-reg-chip">显示 a / w / s</span>
@@ -164,6 +176,7 @@
 
     <section class="panel matrix-panel">
       <div class="panel-head">
+        <span class="fig-tag">(b)</span>
         <h2>输出矩阵<span class="cap-sub" id="mtx-coord">C[r][c]</span></h2>
         <div class="head-right">
           <span class="chip" id="matrix-count-chip">8 × 8</span>
@@ -203,6 +216,7 @@
 
     <section class="panel tiling-panel">
       <div class="panel-head">
+        <span class="fig-tag">(c)</span>
         <h2>分块重复视图<span class="cap-sub">2 × 2 tile</span></h2>
         <button type="button" class="btn small" id="btn-tiling">隐藏</button>
       </div>
@@ -220,6 +234,7 @@
 
     <section class="panel metrics-panel">
       <div class="panel-head">
+        <span class="fig-tag">(d)</span>
         <h2>量化指标</h2>
         <span class="chip" id="seed-chip">seed —</span>
       </div>
@@ -251,7 +266,7 @@
 
 <!-- ============================================================ 底部说明区 -->
 <footer class="panel notes-panel">
-  <div class="panel-head"><h2>模型说明</h2></div>
+  <div class="panel-head"><span class="fig-tag">(e)</span><h2>模型说明</h2></div>
   <div class="notes-grid">
     <div class="note-block">
       <h3>时序假设（v2）</h3>
