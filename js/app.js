@@ -31,102 +31,73 @@
   /* =========================================================================
    * §0 Utils
    * ======================================================================= */
-  var JS_FONT = '"Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif';
-  var JS_MONO = '"Cascadia Mono", Consolas, ui-monospace, monospace';
-  var JS_SERIF = '"Times New Roman", "Nimbus Roman", "Songti SC", "SimSun", Georgia, serif';
-  var JS_SERIF_MONO = '"Courier New", "Cascadia Mono", Consolas, monospace';
+  var JS_FONT = '"Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
+  var JS_MONO = '"Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, monospace';
 
-  /* =========================================================================
-   * 视觉风格：engine（现在的深色工程风）/ paper（论文插图风）
-   * 论文风参考：白底、衬线字体、细坐标轴、无阴影/发光、Okabe–Ito 色盲安全配色、
-   * 面板标号 (a)(b)(c) 与图注。切换只改变观感，不改任何数值。
-   * ======================================================================= */
-  var STYLE = { paper: false };
-  var STYLE_KEY = 'sa-style';
+  function fontSans() { return JS_FONT; }
+  function fontMono() { return JS_MONO; }
 
-  function isPaper() { return STYLE.paper; }
-  function fontSans() { return isPaper() ? JS_SERIF : JS_FONT; }
-  function fontMono() { return isPaper() ? JS_SERIF_MONO : JS_MONO; }
+  // 高对比度深色配色方案：保证数值、坐标、故障点与传播区域一目了然
+  var PALETTE = {
+    cellInactive: [21, 32, 51],
+    cellActive: [30, 58, 95],
+    cellEdge: 'rgba(100, 130, 175, 0.42)',
+    cellRadius: 0.12,
+    pathTint: [135, 34, 54],
+    pathMix: 0.50,
+    activityAmp: 0.85,
+    faultOn: [153, 27, 45],
+    faultOff: [112, 24, 40],
+    faultEdge: '#fbbf24',
+    dirtyOn: 'rgba(251, 113, 133, 0.96)',
+    dirtyOff: 'rgba(244, 63, 94, 0.65)',
+    arrowA: 'rgba(56, 189, 248, 0.85)',
+    arrowW: 'rgba(192, 132, 252, 0.85)',
+    aCol: '#7dd3fc',
+    wCol: '#d8b4fe',
+    sCol: '#fda4af',
+    textMuted: 'rgba(226, 232, 240, 0.72)',
+    cellText: '#f8fafc',
+    cellTextDirty: '#ffe4e6',
+    affectedBar: '#fb7185',
+    hover: '#ffffff',
+    axisText: 'rgba(148, 163, 184, 0.88)',
+    axisFault: '#fbbf24',
+    emptyText: '#94a3b8',
+    emptyBg: '#0d1526',
+    emptyDash: 'rgba(100, 130, 175, 0.55)',
+    emptyLine1: '#e2e8f0',
+    emptyLine2: '#94a3b8',
+    heatZero: [17, 25, 39],
+    heatStops: [
+      [18, 25, 42],
+      [49, 46, 129],
+      [126, 34, 206],
+      [219, 39, 119],
+      [249, 115, 22],
+      [250, 204, 21],
+      [254, 249, 195]
+    ],
+    valZero: [22, 34, 54],
+    valPosMid: [14, 116, 144],
+    valPos: [56, 189, 248],
+    valPosDiv: [251, 146, 60],
+    valNeg: [96, 165, 250],
+    matrixBg: '#090f1d',
+    matrixGrid: 'rgba(148, 163, 184, 0.14)',
+    textOnDark: '#0f172a',
+    textOnLight: '#f8fafc',
+    affCell: 'rgba(56, 189, 248, 0.65)',
+    affBox: '#38bdf8'
+  };
 
-  // Okabe–Ito 色盲安全色板（Wong 2011）
-  // blue #0072B2 · orange #E69F00 · vermillion #D55E00 · bluish green #009E73 · sky #56B4E9
-  function palette() {
-    if (!isPaper()) {
-      return {
-        cellInactive: [12, 20, 33], cellActive: [34, 110, 158],
-        cellEdge: 'rgba(64, 92, 134, 0.5)', cellRadius: 0.10,
-        pathTint: [150, 40, 45], pathMix: 0.30, activityAmp: 0.90,
-        faultOn: [188, 44, 48], faultOff: [146, 30, 34], faultEdge: '#f5b942',
-        dirtyOn: 'rgba(255, 110, 114, 0.88)', dirtyOff: 'rgba(198, 46, 52, 0.72)',
-        arrowA: 'rgba(125, 211, 252, 0.6)', arrowW: 'rgba(253, 164, 175, 0.6)',
-        aCol: '#9adcff', wCol: '#cbb9ff', sCol: '#ffb0b8',
-        textMuted: 'rgba(214, 227, 245, 0.5)', cellText: 'rgba(232, 242, 255, 0.92)',
-        cellTextDirty: '#ffe3e4', affectedBar: 'rgba(255, 90, 95, 0.95)',
-        hover: 'rgba(255, 255, 255, 0.9)',
-        emptyText: 'rgba(120, 140, 168, 0.75)',
-        emptyBg: 'rgb(9, 14, 24)', emptyDash: 'rgba(48, 66, 94, 0.9)',
-        emptyLine1: 'rgba(160, 178, 200, 0.95)', emptyLine2: 'rgba(107, 125, 151, 0.95)',
-        heatStops: [[10, 16, 28], [20, 58, 120], [37, 99, 235], [124, 58, 237], [219, 39, 119], [249, 115, 22], [253, 224, 71]],
-        valZero: [15, 25, 41], valPos: [249, 115, 22], valNeg: [59, 130, 246],
-        matrixBg: null, matrixGrid: null,
-        textOnDark: 'rgba(12, 16, 24, 0.92)', textOnLight: 'rgba(236, 244, 255, 0.92)',
-        affCell: 'rgba(56, 217, 245, 0.6)', affBox: '#38d9f5'
-      };
-    }
-    return {
-      cellInactive: [255, 255, 255], cellActive: [0, 114, 178],
-      cellEdge: 'rgba(0, 0, 0, 0.35)', cellRadius: 0,
-      pathTint: [213, 94, 0], pathMix: 0.16, activityAmp: 0.42,
-      faultOn: [213, 94, 0], faultOff: [213, 94, 0], faultEdge: '#111111',
-      dirtyOn: 'rgba(0, 114, 178, 0.95)', dirtyOff: 'rgba(0, 114, 178, 0.75)',
-      arrowA: 'rgba(0, 0, 0, 0.45)', arrowW: 'rgba(0, 0, 0, 0.45)',
-      aCol: '#005A8D', wCol: '#007A5A', sCol: '#B34700',
-      textMuted: 'rgba(17, 17, 17, 0.72)', cellText: '#111111',
-      cellTextDirty: '#111111', affectedBar: '#D55E00',
-      hover: '#000000',
-      emptyText: 'rgba(17, 17, 17, 0.6)',
-      emptyBg: '#ffffff', emptyDash: 'rgba(0, 0, 0, 0.45)',
-      emptyLine1: '#111111', emptyLine2: '#444444',
-      // viridis（色盲安全、印刷友好）作为 |ΔC| 的连续色标
-      heatStops: [[68, 1, 84], [72, 40, 120], [62, 74, 137], [49, 104, 142], [38, 130, 142], [31, 158, 137], [53, 183, 121], [109, 205, 89], [180, 222, 44], [253, 231, 37]],
-      valZero: [255, 255, 255], valPos: [0, 114, 178], valNeg: [213, 94, 0],
-      matrixBg: '#ffffff', matrixGrid: 'rgba(0, 0, 0, 0.12)',
-      textOnDark: '#111111', textOnLight: '#ffffff',
-      affCell: 'rgba(213, 94, 0, 0.9)', affBox: '#D55E00'
-    };
-  }
+  function palette() { return PALETTE; }
 
   function luminance(c) {
     return (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255;
   }
   function pickTextColor(c) {
-    return luminance(c) > 0.55 ? '#111111' : '#ffffff';
-  }
-
-  function applyStyle(paper, noRender) {
-    STYLE.paper = !!paper;
-    document.documentElement.classList.toggle('style-paper', STYLE.paper);
-    try { localStorage.setItem(STYLE_KEY, STYLE.paper ? 'paper' : 'engine'); } catch (e) { /* ignore */ }
-    var btns = document.querySelectorAll('.ss-btn[data-style]');
-    for (var i = 0; i < btns.length; i++) {
-      btns[i].classList.toggle('is-on', btns[i].getAttribute('data-style') === (STYLE.paper ? 'paper' : 'engine'));
-      btns[i].setAttribute('aria-pressed', btns[i].classList.contains('is-on') ? 'true' : 'false');
-    }
-    if (!noRender && typeof renderAll === 'function') renderAll();
-  }
-
-  function initStyle() {
-    var saved = 'engine';
-    try { saved = localStorage.getItem(STYLE_KEY) || 'engine'; } catch (e) { /* ignore */ }
-    applyStyle(saved === 'paper', true);
-    var btns = document.querySelectorAll('.ss-btn[data-style]');
-    for (var i = 0; i < btns.length; i++) {
-      (function (btn) {
-        btn.addEventListener('click', function () {
-          applyStyle(btn.getAttribute('data-style') === 'paper');
-        });
-      })(btns[i]);
-    }
+    return luminance(c) > 0.48 ? '#0f172a' : '#f8fafc';
   }
   var TAU = Math.PI * 2;
 
@@ -554,11 +525,11 @@
   function arrayHit(x, y) {
     if (!arrayGeo) return null;
     var g = arrayGeo;
-    var c = Math.floor((x - g.pad) / (g.cell + g.gap));
-    var r = Math.floor((y - g.pad) / (g.cell + g.gap));
+    var c = Math.floor((x - g.ox) / (g.cell + g.gap));
+    var r = Math.floor((y - g.oy) / (g.cell + g.gap));
     if (r < 0 || r >= g.N || c < 0 || c >= g.N) return null;
-    var cx = g.pad + c * (g.cell + g.gap);
-    var cy = g.pad + r * (g.cell + g.gap);
+    var cx = g.ox + c * (g.cell + g.gap);
+    var cy = g.oy + r * (g.cell + g.gap);
     if (x < cx || x > cx + g.cell || y < cy || y > cy + g.cell) return null;
     return { r: r, c: c };
   }
@@ -579,22 +550,26 @@
     var canvas = $('array-canvas');
     if (!canvas) return;
     var wrap = $('array-wrap');
-    var availW = (wrap && wrap.clientWidth) ? wrap.clientWidth : 360;
-    var maxH = clamp(window.innerHeight * 0.42, 250, 460);
-    var size = Math.max(200, Math.min(availW - 2, maxH));
+    var availW = (wrap && wrap.clientWidth) ? wrap.clientWidth - 20 : 360;
+    var maxH = clamp(window.innerHeight * 0.58, 360, 580);
+    var size = Math.max(240, Math.min(availW - 2, maxH));
     canvas.style.width = size + 'px';
     canvas.style.height = size + 'px';
     var ctx = ctxFor(canvas, size, size);
     ctx.clearRect(0, 0, size, size);
 
     var N = state.N;
-    var pad = 4;
-    var gap = N <= 8 ? 3 : (N <= 16 ? 2 : 1);
-    var cell = (size - pad * 2 - gap * (N - 1)) / N;
+    var axis = 20;
+    var ox = axis + 2;
+    var oy = axis + 2;
+    var pad = 6;
+    var gap = N <= 8 ? 4 : (N <= 16 ? 2 : 1);
+    var cell = (size - ox - pad - gap * (N - 1)) / N;
     var focus = REG_KEY[state.register] || 'a';
     var cyc = currentCycleObj();
     var map = buildPEMap(cyc, N);
     var path = lastPath;
+    var P = palette();
 
     var maxAbs = 1e-9, r, c;
     if (map) {
@@ -608,7 +583,28 @@
       }
     }
     var logMax = Math.log10(1 + maxAbs);
-    arrayGeo = { pad: pad, gap: gap, cell: cell, N: N, size: size };
+    arrayGeo = { ox: ox, oy: oy, pad: pad, gap: gap, cell: cell, N: N, size: size };
+
+    /* 坐标轴索引：高亮故障行 state.m 与故障列 state.n */
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    var axisFontSize = N <= 8 ? 11 : (N <= 16 ? 9.5 : 8.5);
+    for (var ai = 0; ai < N; ai++) {
+      var showCol = (N <= 16) || (ai % 4 === 0) || (ai === state.n);
+      if (showCol) {
+        var isFC = (ai === state.n);
+        ctx.font = (isFC ? 'bold ' : '') + axisFontSize + 'px ' + fontMono();
+        ctx.fillStyle = isFC ? P.axisFault : P.axisText;
+        ctx.fillText(String(ai), ox + ai * (cell + gap) + cell / 2, oy / 2 - 1);
+      }
+      var showRow = (N <= 16) || (ai % 4 === 0) || (ai === state.m);
+      if (showRow) {
+        var isFR = (ai === state.m);
+        ctx.font = (isFR ? 'bold ' : '') + axisFontSize + 'px ' + fontMono();
+        ctx.fillStyle = isFR ? P.axisFault : P.axisText;
+        ctx.fillText(String(ai), ox / 2 - 1, oy + ai * (cell + gap) + cell / 2);
+      }
+    }
 
     var mode = cell >= 34 ? 'three' : (cell >= 18 ? 'one' : 'color');
     var chip = $('array-reg-chip');
@@ -617,16 +613,15 @@
       if (chip.textContent !== chipTxt) chip.textContent = chipTxt;
     }
 
-    var tri = clamp(cell * 0.30, 3, 9);
+    var tri = clamp(cell * 0.30, 3.5, 10);
 
     for (r = 0; r < N; r++) {
       for (c = 0; c < N; c++) {
-        var x = pad + c * (cell + gap);
-        var y = pad + r * (cell + gap);
+        var x = ox + c * (cell + gap);
+        var y = oy + r * (cell + gap);
         var pe = map ? map[r][c] : null;
         var val = pe ? num(pe[focus]) : null;
 
-        var P = palette();
         var t = 0;
         var act = pe ? cellActivity(pe) : null;
         if (act !== null && logMax > 0) t = clamp(Math.log10(1 + act) / logMax, 0, 1);
@@ -653,8 +648,8 @@
         if (dirty && !faulted) {
           ctx.save();
           ctx.strokeStyle = pulseOn ? P.dirtyOn : P.dirtyOff;
-          ctx.lineWidth = Math.max(1.2, Math.min(2.0, cell * 0.06));
-          roundRect(ctx, x + 1.4, y + 1.4, cell - 2.8, cell - 2.8, rad);
+          ctx.lineWidth = Math.max(1.4, Math.min(2.2, cell * 0.06));
+          roundRect(ctx, x + 1.5, y + 1.5, cell - 3, cell - 3, rad);
           ctx.stroke();
           ctx.restore();
         }
@@ -662,29 +657,40 @@
         /* 数据流动箭头：只画在阵列边界（左列 / 顶行） */
         if (pe && cell >= 20) {
           var fl = FLOWS[state.dataflow] || FLOWS.WS;
-          if (fl.right && c === 0) drawTri(ctx, x + cell * 0.09, y + cell * 0.5, 'right', cell * 0.06, P.arrowA);
-          if (fl.down && r === 0) drawTri(ctx, x + cell * 0.5, y + cell * 0.09, 'down', cell * 0.06, P.arrowW);
+          if (fl.right && c === 0) drawTri(ctx, x + cell * 0.09, y + cell * 0.5, 'right', cell * 0.065, P.arrowA);
+          if (fl.down && r === 0) drawTri(ctx, x + cell * 0.5, y + cell * 0.09, 'down', cell * 0.065, P.arrowW);
         }
 
         /* 数值文字 */
         if (mode === 'three' && pe) {
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.font = clamp(cell / 4.8, 6.5, 10).toFixed(1) + 'px ' + fontMono();
+          var fSize = clamp(cell / 4.3, 8.5, 12);
           var lines = [
             { k: 'a', v: num(pe.a), col: P.aCol },
             { k: 'w', v: num(pe.w), col: P.wCol },
             { k: 's', v: num(pe.s), col: P.sCol }
           ];
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
           for (var li = 0; li < 3; li++) {
             var L = lines[li];
-            ctx.fillStyle = (L.k === focus) ? L.col : P.textMuted;
-            ctx.fillText(L.k + ' ' + shortNum(L.v, 5), x + cell / 2, y + cell * (0.24 + li * 0.26), cell - 4);
+            var ly = y + cell * (0.23 + li * 0.25);
+            if (L.k === focus) {
+              var ph = Math.max(fSize + 3, cell * 0.22);
+              ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+              roundRect(ctx, x + 3, ly - ph / 2, cell - 6, ph, 3);
+              ctx.fill();
+              ctx.font = 'bold ' + fSize.toFixed(1) + 'px ' + fontMono();
+              ctx.fillStyle = L.col;
+            } else {
+              ctx.font = fSize.toFixed(1) + 'px ' + fontMono();
+              ctx.fillStyle = P.textMuted;
+            }
+            ctx.fillText(L.k + ' ' + shortNum(L.v, 5), x + cell / 2, ly, cell - 6);
           }
         } else if (mode === 'one' && pe && val !== null) {
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.font = clamp(cell * 0.32, 7, 12).toFixed(1) + 'px ' + fontMono();
+          ctx.font = 'bold ' + clamp(cell * 0.34, 8.5, 13).toFixed(1) + 'px ' + fontMono();
           ctx.fillStyle = pickTextColor(fill);
           ctx.fillText(shortNum(val, 6), x + cell / 2, y + cell / 2, cell - 4);
         }
@@ -693,7 +699,7 @@
         if (r === state.m && c === state.n) {
           ctx.save();
           ctx.strokeStyle = P.faultEdge;
-          ctx.lineWidth = Math.max(1.5, Math.min(2.4, cell * 0.08));
+          ctx.lineWidth = Math.max(2, Math.min(2.8, cell * 0.08));
           roundRect(ctx, x + 1, y + 1, cell - 2, cell - 2, rad);
           ctx.stroke();
           ctx.beginPath();
@@ -708,15 +714,16 @@
 
         /* 污染路径 PE（affectedPEs）：底部色条（不压文字） */
         if (isPath) {
+          var bh = Math.max(2.5, cell * 0.065);
           ctx.fillStyle = P.affectedBar;
-          ctx.fillRect(x + Math.max(2, cell * 0.12), y + cell - Math.max(2.5, cell * 0.07),
-            cell - Math.max(4, cell * 0.24), Math.max(2, cell * 0.05));
+          ctx.fillRect(x + Math.max(2, cell * 0.10), y + cell - bh - 1,
+            cell - Math.max(4, cell * 0.20), bh);
         }
 
         if (hoverPE && hoverPE.r === r && hoverPE.c === c) {
           ctx.save();
           ctx.strokeStyle = P.hover;
-          ctx.lineWidth = 1.6;
+          ctx.lineWidth = 1.8;
           roundRect(ctx, x + 1, y + 1, cell - 2, cell - 2, rad);
           ctx.stroke();
           ctx.restore();
@@ -727,8 +734,8 @@
     if (!map) {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = '12px ' + fontSans();
-      ctx.fillStyle = palette().emptyText;
+      ctx.font = '12.5px ' + fontSans();
+      ctx.fillStyle = P.emptyText;
       ctx.fillText('模型未返回逐周期状态（cycles）', size / 2, size - 16, size - 24);
       setTxt('array-hover', '⚠ 模型未返回 cycles，阵列动画不可用');
     } else if (!hoverPE) {
@@ -768,7 +775,7 @@
   /* =========================================================================
    * §5 Render.Matrix
    * ======================================================================= */
-  /* 色标：engine = 彩虹系；paper = viridis（色盲安全）+ 蓝/橙发散 */
+  /* 色标：高辨识度顺序热图 + 清晰数值配色 */
   function heatRGB(t) {
     var stops = palette().heatStops;
     t = clamp(t, 0, 1);
@@ -781,14 +788,19 @@
   function heatColor(t) {
     return rgba(heatRGB(t), 1);
   }
-  function valueRGB(t) {
+  function valueRGB(t, isDiv) {
     var P = palette();
     t = clamp(t, -1, 1);
+    if (!isDiv) {
+      var u = Math.pow(Math.abs(t), 0.78);
+      if (u <= 0.5) return mixc(P.valZero, P.valPosMid, u * 2);
+      return mixc(P.valPosMid, P.valPos, (u - 0.5) * 2);
+    }
     var k = Math.pow(Math.abs(t), 0.72);
-    return t >= 0 ? mixc(P.valZero, P.valPos, k) : mixc(P.valZero, P.valNeg, k);
+    return t >= 0 ? mixc(P.valZero, P.valPosDiv, k) : mixc(P.valZero, P.valNeg, k);
   }
-  function valueColor(t) {
-    return rgba(valueRGB(t), 1);
+  function valueColor(t, isDiv) {
+    return rgba(valueRGB(t, isDiv), 1);
   }
 
   /* 金标准 / 故障 C 的配色：按两张图共同的 min–max 归一（仅影响观感，不改任何数据）。
@@ -933,55 +945,87 @@
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = P0.emptyLine1;
-      ctx.font = '10.5px ' + fontSans();
-      ctx.fillText('无数值误差（被完全掩蔽）', w / 2, h / 2 - 8, w - 16);
+      ctx.font = '12px ' + fontSans();
+      ctx.fillText('无数值误差（被完全掩蔽）', w / 2, h / 2 - 9, w - 18);
       ctx.fillStyle = P0.emptyLine2;
-      ctx.font = '9px ' + fontMono();
-      ctx.fillText('max|ΔC| = ' + fmtSig(errState.maxD, 3) + ' < 容差', w / 2, h / 2 + 10, w - 16);
+      ctx.font = '10.5px ' + fontMono();
+      ctx.fillText('max|ΔC| = ' + fmtSig(errState.maxD, 3) + ' < 容差', w / 2, h / 2 + 11, w - 18);
       return;
     }
 
     var rows = mat.length, cols = mat[0].length;
-    var pad = 3;
-    var gap = rows <= 8 ? 2 : (rows <= 16 ? 1 : 0.5);
+    var showAxes = rows <= 16 && cols <= 16;
+    var axis = showAxes ? 15 : 0;
+    var pad = 4;
+    var gap = rows <= 8 ? 2 : (rows <= 16 ? 1.2 : 0.5);
     var cell = Math.min(
-      (w - pad * 2 - gap * (cols - 1)) / cols,
-      (h - pad * 2 - gap * (rows - 1)) / rows
+      (w - axis - pad * 2 - gap * (cols - 1)) / cols,
+      (h - axis - pad * 2 - gap * (rows - 1)) / rows
     );
-    var ox = (w - (cell * cols + gap * (cols - 1))) / 2;
-    var oy = (h - (cell * rows + gap * (rows - 1))) / 2;
+    var ox = axis + pad + (w - axis - pad * 2 - (cell * cols + gap * (cols - 1))) / 2;
+    var oy = axis + pad + (h - axis - pad * 2 - (cell * rows + gap * (rows - 1))) / 2;
     matGeo[canvas.id] = { ox: ox, oy: oy, cell: cell, gap: gap, rows: rows, cols: cols, kind: kind };
 
     if (P0.matrixBg) { ctx.fillStyle = P0.matrixBg; ctx.fillRect(0, 0, w, h); }
 
+    if (showAxes) {
+      ctx.font = (rows <= 8 ? '9.5px ' : '8px ') + fontMono();
+      ctx.fillStyle = P0.axisText;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (var ac = 0; ac < cols; ac++) {
+        ctx.fillText(String(ac), ox + ac * (cell + gap) + cell / 2, (oy + pad) / 2 - 1);
+      }
+      for (var ar = 0; ar < rows; ar++) {
+        ctx.fillText(String(ar), (ox + pad) / 2 - 1, oy + ar * (cell + gap) + cell / 2);
+      }
+    }
+
     var maxV = (kind === 'heat') ? (maxAbsOf(mat) || 1) : 0;
-    var showText = cell >= 15;
+    var showText = cell >= 16;
+    var isDiv = !!(sharedMax && sharedMax.mode === 'div');
+    var rad = rows <= 8 ? 3 : (rows <= 16 ? 1.5 : 0);
 
     for (var r = 0; r < rows; r++) {
       for (var c = 0; c < cols; c++) {
         var v = num(mat[r][c]);
         var x = ox + c * (cell + gap);
         var y = oy + r * (cell + gap);
-        var t;
-        if (v === null) t = 0;
-        else if (kind === 'heat') t = clamp(v / (maxV || 1), 0, 1);
-        else t = valueT(v, sharedMax);
-        var rgb = (kind === 'heat') ? heatRGB(Math.pow(t, 0.62)) : valueRGB(t);
+        var rgb;
+        if (kind === 'heat' && (v === null || !(v > 0))) {
+          rgb = P0.heatZero;
+        } else {
+          var t;
+          if (v === null) t = 0;
+          else if (kind === 'heat') t = clamp(v / (maxV || 1), 0, 1);
+          else t = valueT(v, sharedMax);
+          rgb = (kind === 'heat') ? heatRGB(Math.pow(t, 0.62)) : valueRGB(t, isDiv);
+        }
         ctx.fillStyle = rgba(rgb, 1);
-        ctx.fillRect(x, y, cell, cell);
-        if (P0.matrixGrid) {
-          ctx.strokeStyle = P0.matrixGrid;
-          ctx.lineWidth = 0.6;
-          ctx.strokeRect(x + 0.3, y + 0.3, cell - 0.6, cell - 0.6);
+        if (rad > 0) {
+          roundRect(ctx, x, y, cell, cell, rad);
+          ctx.fill();
+          if (P0.matrixGrid) {
+            ctx.strokeStyle = P0.matrixGrid;
+            ctx.lineWidth = 0.7;
+            ctx.stroke();
+          }
+        } else {
+          ctx.fillRect(x, y, cell, cell);
+          if (P0.matrixGrid) {
+            ctx.strokeStyle = P0.matrixGrid;
+            ctx.lineWidth = 0.6;
+            ctx.strokeRect(x + 0.3, y + 0.3, cell - 0.6, cell - 0.6);
+          }
         }
 
         if (showText && v !== null) {
           if (kind === 'heat' && !(v > 0)) continue;
-          ctx.font = (kind === 'heat' ? 'bold ' : '') + clamp(cell * 0.34, 7, 11).toFixed(1) + 'px ' + fontMono();
+          ctx.font = ((kind === 'heat' || rows <= 8) ? 'bold ' : '') + clamp(cell * 0.35, 8, 12).toFixed(1) + 'px ' + fontMono();
           ctx.fillStyle = pickTextColor(rgb);
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(shortNum(v, 6), x + cell / 2, y + cell / 2, cell - 3);
+          ctx.fillText(shortNum(v, 5), x + cell / 2, y + cell / 2, cell - 3);
         }
       }
     }
@@ -1190,7 +1234,7 @@
             var t = Math.pow(clamp(v / maxD, 0, 1), 0.62);
             var x = ox + (bc * N + c) * (cell + gap);
             var y = oy + (br * N + r) * (cell + gap);
-            ctx.fillStyle = v > 0 ? heatColor(t) : rgba(P.valZero, 1);
+            ctx.fillStyle = v > 0 ? heatColor(t) : rgba(P.heatZero, 1);
             ctx.fillRect(x, y, cell, cell);
           }
         }
@@ -1212,14 +1256,19 @@
     ctx.restore();
 
     if (cell * N > 56) {
-      ctx.font = '9px ' + fontMono();
-      ctx.fillStyle = P.emptyText;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
+      ctx.font = 'bold 10px ' + fontMono();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
       var lab = ['B00', 'B01', 'B10', 'B11'], k = 0;
       for (var lr = 0; lr < 2; lr++) {
         for (var lc = 0; lc < 2; lc++) {
-          ctx.fillText(lab[k++], ox + lc * N * (cell + gap) + 2, oy + lr * N * (cell + gap) + 2);
+          var lx = ox + lc * N * (cell + gap) + 4;
+          var ly = oy + lr * N * (cell + gap) + 4;
+          ctx.fillStyle = 'rgba(9, 15, 29, 0.78)';
+          roundRect(ctx, lx, ly, 28, 16, 4);
+          ctx.fill();
+          ctx.fillStyle = '#f1f5f9';
+          ctx.fillText(lab[k++], lx + 14, ly + 8.5);
         }
       }
     }
@@ -1258,13 +1307,6 @@
 
     var usedSeed = num(lastResult && lastResult.usedSeed);
     setTxt('seed-chip', lastResult ? ('seed ' + (usedSeed === null ? state.seed : usedSeed)) : 'seed —');
-
-    var figMeta = $('fig-meta');
-    if (figMeta) {
-      figMeta.textContent = 'N = ' + state.N + ', PE(' + state.m + ',' + state.n + '), bit '
-        + state.bit + ' · stuck-at-' + state.dir + ', seed '
-        + (usedSeed === null ? state.seed : usedSeed);
-    }
 
     var banner = $('mask-banner');
     if (banner) banner.hidden = !(lastResult && mv.masked);
@@ -1807,7 +1849,6 @@
   }
 
   function boot() {
-    initStyle();
     bindControls();
     syncControlsFromState();
     renderAll();               /* 先画占位，保证绝不白屏 */
