@@ -34,7 +34,7 @@
       </div>
       <div class="brand-text">
         <h1>脉动阵列错误传播模拟器</h1>
-        <p class="subtitle">SA 微架构错误传播模型 · 单比特 stuck-at 故障的逐周期真实数值仿真</p>
+        <p class="subtitle">FP32 矩阵乘法 · 逐拍追踪单比特故障与数值误差</p>
       </div>
     </div>
   </div>
@@ -78,7 +78,7 @@
         <p class="hint">bit <b id="bit-val">25</b> 属于 <span class="field-tag" id="bit-field">尾数 mantissa</span>（<span id="bit-range-txt">22..0</span>）</p>
       </section>
 
-      <section class="sec">
+      <section class="sec" id="dir-wrap">
         <div class="sec-title">故障方向 dir</div>
         <div class="seg" id="dir-group" role="group" aria-label="故障方向">
           <button type="button" class="seg-btn" data-dir="0"><b>stuck-at-0</b><span>固定为 0</span></button>
@@ -87,14 +87,19 @@
       </section>
 
       <section class="sec">
-        <div class="sec-title">故障模式 mode</div>
-        <div class="seg" id="mode-group" role="group" aria-label="故障模式">
-          <button type="button" class="seg-btn" data-mode="permanent"><b>permanent</b><span>永久</span></button>
-          <button type="button" class="seg-btn" data-mode="transient"><b>transient</b><span>瞬态</span></button>
+        <div class="sec-title fault-switch">故障模式 mode
+          <label><input id="enable-fault" type="checkbox" checked /> 启用注入</label>
         </div>
+        <div class="seg" id="mode-group" role="group" aria-label="故障模式">
+          <button type="button" class="seg-btn" data-mode="permanent"><b>永久</b><span>每拍固定</span></button>
+          <button type="button" class="seg-btn" data-mode="transient"><b>瞬态</b><span>单拍固定</span></button>
+          <button type="button" class="seg-btn" data-mode="seu"><b>SEU</b><span>翻转一次</span></button>
+        </div>
+        <p class="hint" id="mode-desc"></p>
         <div class="row" id="cycle-wrap" hidden>
           <label class="mini-label" for="cycle-input">注入 cycle</label>
           <input type="number" id="cycle-input" class="num-input" min="0" step="1" value="0" />
+          <span class="hint-inline" id="window-hint"></span>
         </div>
       </section>
 
@@ -102,6 +107,8 @@
         <div class="sec-title">阵列规模与故障点</div>
         <div class="row">
           <select id="sel-N" class="sel">
+            <option value="2">2 × 2</option>
+            <option value="4">4 × 4</option>
             <option value="8" selected>8 × 8</option>
             <option value="16">16 × 16</option>
             <option value="32">32 × 32</option>
@@ -124,18 +131,24 @@
       </section>
 
       <section class="sec">
-        <div class="sec-title">播放控制</div>
-        <div class="btn-row">
-          <button type="button" class="btn primary" id="btn-play" title="播放 / 暂停">播放</button>
-          <button type="button" class="btn" id="btn-step" title="前进一个 cycle">单步</button>
-          <button type="button" class="btn" id="btn-reset" title="回到 cycle 0">重置</button>
-        </div>
+        <div class="sec-title">输入数据</div>
         <div class="row">
-          <span class="mini-label">间隔</span>
-          <input type="range" id="speed-range" class="range" min="60" max="900" step="20" value="320" aria-label="播放速度" />
-          <span class="value-chip" id="speed-val">320ms</span>
+          <label class="mini-label" for="seed-input">种子</label>
+          <input id="seed-input" class="num-input" type="number" min="0" max="4294967295" step="1" value="37" />
+          <button type="button" class="btn small" id="btn-data">随机</button>
+          <button type="button" class="btn small" id="btn-seed-reset">还原</button>
         </div>
-        <button type="button" class="btn wide" id="btn-data">换一组随机数据</button>
+        <p class="hint" id="seed-hint">种子 37 生成全正数据，其他种子随机分配正负号。</p>
+        <details class="scores" id="custom-data">
+          <summary>查看或编辑 A、B</summary>
+          <p class="hint">用 JSON 输入两个与当前阵列同阶的方阵。修改种子或规模会退出自定义模式。</p>
+          <textarea id="matrix-input" spellcheck="false" aria-label="输入矩阵 JSON" rows="8"></textarea>
+          <div class="btn-row">
+            <button class="btn" type="button" id="load-values">读取当前值</button>
+            <button class="btn primary" type="button" id="apply-values">应用</button>
+          </div>
+          <p class="hint" role="status" id="matrix-message"></p>
+        </details>
       </section>
 
     </section>
@@ -166,14 +179,34 @@
           <span class="lg-item"><i class="sw sw-s"></i>psum s</span>
           <span class="lg-item"><i class="sw sw-fault"></i>故障 PE</span>
           <span class="lg-item"><i class="sw sw-dirty"></i>本 cycle 污染</span>
-          <span class="lg-item"><i class="sw sw-affected"></i>被污染 PE（阵列空间）</span>
+          <span class="lg-item"><i class="sw sw-affected"></i>截至本拍已污染</span>
+        </div>
+        <div class="cycle-summary">
+          <span id="cycle-stats"></span>
+          <button type="button" class="btn small" id="btn-injection" hidden>跳到首次改写</button>
         </div>
         <div class="hover-read" id="array-hover">悬停查看 PE 坐标，点击设为故障点</div>
       </div>
 
+      <div class="player">
+        <div class="btn-row">
+          <button type="button" class="btn primary" id="btn-play" title="播放 / 暂停">播放</button>
+          <button type="button" class="btn" id="btn-prev">上一步</button>
+          <button type="button" class="btn" id="btn-step" title="前进一个 cycle">下一步</button>
+          <button type="button" class="btn" id="btn-reset" title="回到 cycle 0">重置</button>
+        </div>
+        <div class="row">
+          <span class="mini-label">间隔</span>
+          <input type="range" id="speed-range" class="range" min="60" max="900" step="20" value="320" aria-label="播放速度" />
+          <span class="value-chip" id="speed-val">320ms</span>
+        </div>
+
+      </div>
       <div class="timeline-row">
-        <div class="timeline" id="timeline" title="点击时间轴可跳转 cycle">
+        <div class="timeline" id="timeline" role="slider" tabindex="0" aria-label="仿真周期" aria-valuemin="0" title="点击时间轴可跳转 cycle">
           <div class="tl-fill" id="tl-fill"></div>
+          <div class="tl-window" id="tl-window"></div>
+          <div class="tl-event" id="tl-event" hidden></div>
           <div class="tl-knob" id="tl-knob"></div>
         </div>
         <span class="timeline-label" id="timeline-label">cycle 0 / 0</span>
@@ -182,7 +215,7 @@
 
     <section class="panel matrix-panel">
       <div class="panel-head">
-        <h2>输出矩阵<span class="cap-sub" id="mtx-coord">C[r][c]</span></h2>
+        <h2>最终输出<span class="cap-sub" id="mtx-coord">C[r][c]</span></h2>
         <div class="head-right">
           <span class="chip" id="matrix-count-chip">8 × 8</span>
         </div>
@@ -204,8 +237,21 @@
         </figure>
       </div>
 
-      <p class="hint small" id="mtx-scale-note">金标准 / 故障 C 的配色按两图共同的 min–max 归一，仅用于看清结构；具体数值以格内数字为准。</p>
+      <p class="hint small" id="mtx-scale-note">两张输出图共用色标。格内显示近似值，悬停可查看 FP32 数值，点击任一元素可追踪每次乘加。紫红色标记非有限值。</p>
 
+      <div class="output-trace" id="output-trace" hidden>
+        <div class="trace-head">
+          <b id="output-name"></b>
+          <button class="btn small" type="button" id="close-trace">关闭追踪</button>
+        </div>
+        <div class="trace-scroll">
+          <table>
+            <thead><tr><th>周期</th><th>k</th><th>PE</th><th>输入 a</th><th>权重 w</th><th>金标准 s</th><th>实际 s</th><th>状态</th></tr></thead>
+            <tbody id="trace-rows"></tbody>
+          </table>
+        </div>
+        <p class="hint">点击周期可跳转到阵列中的对应 PE。青色外框标记本拍的追踪位置。</p>
+      </div>
       <div class="heat-legend">
         <span class="legend-scale" id="legend-scale">
           <span class="legend-cap">0</span>
@@ -213,8 +259,8 @@
           <span class="legend-cap" id="legend-max">—</span>
         </span>
         <span class="legend-sep" id="legend-sep"></span>
-        <span class="lg-item" id="legend-affected-item"><i class="sw sw-affected-box"></i>实线框：实测 affected（数值出错）</span>
-        <span class="legend-note" id="legend-note">色标经平方根增强，便于看清小误差</span>
+        <span class="lg-item" id="legend-affected-item"><i class="sw sw-affected-box"></i>实线框标记数值变化</span>
+        <span class="legend-note" id="legend-note">色标按 0.62 次幂增强小误差</span>
         <span class="legend-empty" id="legend-empty" hidden>—</span>
       </div>
     </section>
@@ -226,8 +272,7 @@
       </div>
       <div class="tiling-body" id="tiling-body">
         <div class="tiling-wrap"><canvas id="tiling-canvas"></canvas></div>
-        <p class="hint">把同一 tile 的 |ΔC| 按 2×2 平铺：stuck-at 永久故障在更大矩阵上表现为
-          <b>每块同一位置重复出错</b>，块与块之间结构相似，可用于快速注入的块级复用。</p>
+        <p class="hint">这里把同一张误差图重复四次，便于观察空间分布。实际分块计算中，各块的数据和故障时刻可能不同，误差也会不同。</p>
       </div>
     </section>
 
@@ -242,28 +287,41 @@
         <span class="chip" id="seed-chip">seed —</span>
       </div>
 
-      <div class="warn-bar" id="mask-banner" hidden>
-        <b>完全掩蔽（数据巧合）</b><span>该位在这组数据里本来就等于 stuck 值：N 次写入全部没被改写（R=0），所以没有错误传播。这不是故障没注入，也不是 bug——换 bit / 方向，或点「换一组随机数据」即可看到传播。</span>
+      <div class="warn-bar" id="mask-banner" role="status" hidden>
+        <b id="mask-title"></b><span id="mask-detail"></span>
       </div>
-
+      <div class="trace" id="trace">
+        <div class="trace-head"><b id="trace-title"></b><span id="trace-cycle"></span></div>
+        <div id="trace-value"></div>
+        <div id="trace-bits"></div>
+        <div id="trace-count"></div>
+      </div>
       <div class="metric-grid">
-        <div class="metric metric-primary" title="阵列空间：被污染的 MAC 累加器个数（metrics.p_pe）"><span class="m-label">阵列空间 p<sub>pe</sub></span><span class="m-val" id="m-ppe">—</span><span class="m-sub">被污染的累加器</span></div>
-        <div class="metric metric-primary" title="输出空间：数值上真的算错的 C 元素个数（metrics.p_out）"><span class="m-label">输出空间 p<sub>out</sub></span><span class="m-val hi" id="m-pout">—</span><span class="m-sub">算错的 C 元素</span></div>
-        <div class="metric"><span class="m-label">受影响 MAC 数 p<sub>mac</sub></span><span class="m-val" id="m-pmac">—</span></div>
-        <div class="metric"><span class="m-label">归一化范围 C(p)</span><span class="m-val" id="m-cnorm">—</span></div>
-        <div class="metric"><span class="m-label">故障强度 M</span><span class="m-val" id="m-M">—</span></div>
-        <div class="metric"><span class="m-label">掩蔽因子 R</span><span class="m-val" id="m-R">—</span></div>
-        <div class="metric metric-primary"><span class="m-label">严重度 S</span><span class="m-val hi" id="m-S">—</span></div>
-        <div class="metric metric-primary"><span class="m-label">校准严重度 Ŝ</span><span class="m-val hi" id="m-Shat">—</span></div>
-        <div class="metric"><span class="m-label">相对误差 relErr</span><span class="m-val" id="m-relerr">—</span></div>
-        <div class="metric"><span class="m-label">最大绝对误差 maxAbsErr</span><span class="m-val" id="m-maxerr">—</span></div>
+        <div class="metric metric-primary"><span class="m-label">污染 PE 数 p<sub>pe</sub></span><span class="m-val" id="m-ppe">—</span><span class="m-sub" id="pe-region"></span></div>
+        <div class="metric metric-primary"><span class="m-label">错误输出数 p<sub>out</sub></span><span class="m-val hi" id="m-pout">—</span><span class="m-sub" id="out-region"></span></div>
+        <div class="metric"><span class="m-label">污染 MAC 数 p<sub>mac</sub></span><span class="m-val" id="m-pmac">—</span><span class="m-sub" id="mac-upper"></span></div>
+        <div class="metric"><span class="m-label">部分和数值变化</span><span class="m-val" id="m-numeric">—</span><span class="m-sub">逐拍对照金标准</span></div>
+        <div class="metric"><span class="m-label">污染占比 C(p)</span><span class="m-val" id="m-cnorm">—</span></div>
+        <div class="metric"><span class="m-label">输出错误率</span><span class="m-val" id="m-rate">—</span></div>
+        <div class="metric metric-primary"><span class="m-label">相对误差 relErr</span><span class="m-val hi" id="m-relerr">—</span></div>
+        <div class="metric metric-primary"><span class="m-label">最大绝对误差</span><span class="m-val hi" id="m-maxerr">—</span></div>
       </div>
-
+      <p class="hint" id="nonfinite-note"></p>
       <div class="metric-notes">
-        <p class="hint small" id="metric-note">污染 ≠ 必然数值出错（掩蔽）：阵列空间 p_pe = — 个 PE（被污染的累加器），输出空间 p_out = — 个 C 元素（算错的）。</p>
-        <p class="hint small" id="metric-note2">WS/IS 下 p_out 常大于 p_pe：psum 自上而下穿每个 PE，经过故障 PE 的部分和覆盖该列/行的全部输出行；被改写的 input 还会沿行右流。</p>
-        <p class="hint small">S = M + λ·C(p)·M，Ŝ = R·M·(1 + λ·C(p))，λ 随滑块实时更新。</p>
+        <p class="hint small" id="metric-note"></p>
+        <p class="hint small" id="metric-note2"></p>
       </div>
+      <details class="scores" open>
+        <summary>启发式评分</summary>
+        <div class="metric-grid">
+          <div class="metric"><span class="m-label">改写强度 M</span><span class="m-val" id="m-M">—</span></div>
+          <div class="metric"><span class="m-label">寄存器改写率 R</span><span class="m-val" id="m-R">—</span></div>
+          <div class="metric"><span class="m-label">传播评分 S</span><span class="m-val" id="m-S">—</span></div>
+          <div class="metric"><span class="m-label">按改写率加权 Ŝ</span><span class="m-val" id="m-Shat">—</span></div>
+        </div>
+        <p class="hint">Ŝ 受注入次数和累加器反馈影响。跨模式比较请看输出错误率和相对误差。</p>
+        <p class="hint" id="legacy-note"></p>
+      </details>
     </section>
 
   </aside>
@@ -274,25 +332,22 @@
   <div class="panel-head"><h2>模型说明</h2></div>
   <div class="notes-grid">
     <div class="note-block">
-      <h3>时序假设（v2）</h3>
-      <p>一个 tile 是一次 <b>N×N×N</b> 方阵乘，归约长度 K ≡ N，总拍数 <code>3N − 2</code>；三种数据流的金标准都必须严格等于 A·B。<br />
+      <h3>计算与时序</h3>
+      <p>一个 tile 是一次 <b>N×N×N</b> 方阵乘，归约长度 K ≡ N，总拍数 <code>3N − 2</code>；乘法与加法分别舍入到 FP32。金标准按 k 递增独立求点积。<br />
         ① <b>WS</b>：输入按行 skew 右流，psum 自上而下流经每个 PE；底行在 <code>t = τ − (N−1) − c</code> 写出 C[t][c]。<br />
         ② <b>IS</b>：权重按列 skew 下流，psum 向右；右边界写出 C[r][t]，<code>t = τ − r − (N−1)</code>。<br />
         ③ <b>OS</b>：psum 驻留，input 与 weight 在 <code>τ = k + r + c</code> 对齐，PE(r,c) 直接持有 C[r][c]。</p>
     </div>
     <div class="note-block">
-      <h3>指标定义</h3>
-      <p><code>M = mean(|x′ − x| / (|x| + 1e-12))</code>，仅统计被实际改变的操作数；
-        <b>M 可以远大于 1</b>（指数位翻转会把数值放大 2<sup>k</sup> 倍），这是 IEEE-754 位权决定的，不是数值错误；<br />
-        <code>p_mac = p_pe · N</code>，<code>C(p) = (p_mac − N) / (N³ − N)</code>（p<sub>pe</sub> 用阵列空间）；<br />
-        <code>S = M + λ · C(p) · M</code>；<code>Ŝ = R · M · (1 + λ · C(p))</code>。</p>
+      <h3>污染与误差</h3>
+      <p>第 <code>τ</code> 拍，PE(r,c) 仅在 <code>0 ≤ τ − r − c &lt; N</code> 时计算。实际改写的位会标记依赖它的后续 MAC。乘零或舍入可能消除数值差异，依赖标记仍会继续传递。<br />
+        每次 MAC 写回后将部分和与同一输出的金标准部分和比较。最终输出逐元素比较，正负零视作相等。相对误差为 <code>‖ΔC‖<sub>F</sub> / ‖C‖<sub>F</sub></code>。</p>
     </div>
     <div class="note-block">
-      <h3>区域从何而来 / 为什么输出区域更大</h3>
-      <p>受影响区域由仿真<b>逐元素比较</b> <code>|C<sub>faulty</sub> − C<sub>golden</sub>| &gt; tol</code> 得出，
-        <b>非示意</b>、非预先写死。<b>为什么输出区域比阵列区域大</b>：WS/IS 下阵列的 r（或 c）是<b>归约下标</b>，
-        不是输出行号；而 psum 自上而下流经每一个 PE —— 经过故障 PE 的部分和覆盖了该列/行的<b>全部输出行</b>，
-        被永久改写的 input 值还会继续沿行右流、污染<b>每一列</b>。所以阵列空间只标右下矩形或列段，输出空间却是右侧整块或整列。</p>
+      <h3>指标定义</h3>
+      <p><code>p_mac</code> 逐拍累计受污染的有效 MAC，已污染 PE 的容量上界为 <code>p_pe × N</code>。三种故障模式统一使用 <code>C(p) = p_mac / N³</code>。<br />
+        <code>M = mean(|x′ − x| / (|x| + 1e-12))</code> 只统计实际改写。<code>R</code> 为改写次数除以有效注入次数。<br />
+        <code>S = M × (1 + λ × C(p))</code>，<code>Ŝ = R × S</code>。</p>
     </div>
   </div>
 </footer>

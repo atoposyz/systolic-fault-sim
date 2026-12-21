@@ -1,26 +1,77 @@
 # 脉动阵列错误传播模拟器
 
-https://atoposyz.github.io/systolic-fault-sim/
+[项目主页](https://atoposyz.github.io/systolic-fault-sim/) · 本地双击 `index.html` 即可离线运行，无需构建或安装依赖。
 
-在二维脉动阵列（Systolic Array）上逐周期模拟一次 GEMM，注入单比特 stuck-at 故障，
-演示错误如何沿数据流"复制 + 累加"传播。区分两个空间：
+在二维脉动阵列上执行一次 FP32 方阵乘法 `C = A × B`，对一个 PE 的一个寄存器注入单比特故障。可以逐拍观察数据流、追踪某个输出的每次乘加，并区分寄存器位变化、数据依赖传播和最终数值误差。
 
-- **阵列空间**（哪些 PE 的累加器被污染）
-- **输出空间**（哪些输出元素算错）
+## 从一个例子开始
 
-WS 的 psum 是自上而下流经每个 PE 的部分和流，所以 PE(m,n) 出错会污染经过它的所有部分和，
-覆盖该列的全部输出行——这也是本演示与"右下矩形"直觉不同的关键。
+1. 保持默认的 WS、8 × 8、PE(2,3)、input、bit 25、stuck-at-1 和种子 37。
+2. 选择瞬态模式，设为第 8 拍，点击「跳到首次改写」。此时 PE(2,3) 改写了 `A[3][2]`，该输入还会继续向右流动。
+3. 点击误差热图中的 `C[3][3]`。在追踪表里点击第 8 拍可看到第一次错误，第 13 拍由 PE(7,3) 写出该结果。整个 tile 共有 30 次 MAC 经过污染路径，5 个输出数值改变。
+4. 保持第 8 拍，切换到 weight。瞬态只影响一个输出。改为 SEU 后，驻留权重会在第 8～12 拍持续供给错误值，影响五个输出。
+5. 将注入周期手动改成 0，观察「未命中有效窗口」。切换 PE、阵列规模或重新进入定时模式时，界面会把失效的旧周期重设到新窗口中部。
 
-## 特性
+时间轴支持点击、方向键、Home 和 End。蓝线表示有效计算窗口，黄标表示首次寄存器改写。阵列底部色条只显示截至当前拍已到达的污染路径，右侧统计和最终输出图展示完整 tile 的结果。
 
-- 纯静态、无构建、无依赖，双击 `index.html` 即可离线打开
-- 三种 dataflow（WS/OS/IS）× 三种寄存器（input/weight/psum）
-- 数据种子固定为 37（可复现）
-- **两种视觉风格**（页头右侧切换，选择记在本地）：
-  - **工程**：深色控制台风格
-  - **论文**：白底、衬线字体、Okabe–Ito 色盲安全配色、viridis 热图、
-    面板标号 (a)–(e)、`Fig. 1` 图注、无阴影/发光的细线排版
+种子 37 生成全正演示数据，其他种子随机分配正负号。展开「查看或编辑 A、B」可输入 JSON，例如在 2 × 2 阵列上使用 `{"A":[[0,1],[2,3]],"B":[[1,0],[0,1]]}`。要求两个矩阵的维度都与 N 一致，输入元素须能舍入为有限 FP32 数值。改动种子或阵列规模会退出自定义模式。
 
-论文风参考：[Nature figure guidelines](https://research-figure-guide.nature.com/figures/preparing-figures-our-specifications/)、
-[Wong 2011 色盲安全色板](https://www.nature.com/articles/nmeth.1618)、
-[matplotlib 论文图排版实践](https://duetosymmetry.com/code/latex-mpl-fig-tips/)。
+## 时序和故障约定
+
+坐标与周期从 0 开始。每次运行模拟一个 N × N × N tile，K = N，总拍数为 3N − 2。驻留操作数已预装。第 τ 拍 PE(r,c) 的局部下标为 `t = τ − r − c`，只有 `0 ≤ t < N` 执行 MAC。乘法与加法分别舍入至 FP32，不使用融合乘加。输出 C[i][j] 的第 k 次乘加在 `τ = i + j + k` 执行，最终写出在 `i + j + N − 1`。
+
+| 数据流 | 输入 a | 权重 w | 部分和 s | PE(r,c) 本拍计算的输出 |
+| --- | --- | --- | --- | --- |
+| WS | 向右 | B[r][c] 驻留 | 向下 | C[t][c]，k = r |
+| OS | 向右 | 向下 | 本地反馈 | C[r][c]，k = t |
+| IS | A[r][c] 驻留 | 向下 | 向右 | C[r][t]，k = c |
+
+输入和权重在本拍使用及转发前注入，部分和在 MAC 后、写回前注入。所有模式只在有效计算窗口内注入。底层传播使用上一拍寄存器快照。
+
+| 模式 | 行为 |
+| --- | --- |
+| `permanent` | 每个有效拍把目标位固定为 dir。对驻留输入或权重，每次读取都施加故障。 |
+| `transient` | 只在指定拍强制目标位。驻留输入或权重下一拍恢复正常读取。流动值和累加结果会继续携带已发生的改变。 |
+| `seu` | 指定拍翻转一次目标位，忽略 dir。WS 权重和 IS 输入保持翻转后的值至 tile 结束。流动寄存器随下次写入更新，OS 部分和通过反馈继续累加。 |
+
+该模型不包含预装阶段故障、空闲时翻转、流水线停顿、多点故障和跨 tile 寄存器生命周期。分块图仅重复同一误差图。
+
+## 指标与掩蔽
+
+金标准按递增的 k 独立计算点积与每一步部分和。寄存器改写按 FP32 位模式判断。部分和及输出直接按数值比较，无全局阈值。正负零数值相等，双方都是 NaN 时视作相同异常，NaN 载荷不作为输出差异。
+
+| 字段 | 含义 |
+| --- | --- |
+| `writes` / `changedWrites` | 有效注入次数 / 实际改写次数，驻留寄存器按有效使用机会计数 |
+| `p_pe` | 至少有一次 MAC 经过污染路径的 PE 数 |
+| `p_mac` / `p_mac_actual` | 污染的有效 MAC 次数，包含本次结果被改写及所有后续依赖，乘零、舍入或抵消不清除依赖标记 |
+| `p_mac_potential` | 已污染 PE 的容量上界，等于 p_pe × N |
+| `p_mac_numeric` | 写回的部分和数值不同于金标准的 MAC 次数 |
+| `p_out` / `outputRate` | 数值不同的输出元素数 / 该数量占 N² 的比例 |
+| `Cnorm` | 各模式统一取 p_mac / N³ |
+| `relErr` | 误差矩阵和金标准的 Frobenius 范数之比。零基准同值为 0，有变化为 Infinity。基准含非有限值时为 null |
+| `nanCount` / `infCount` / `nonFiniteRate` | 故障输出中的 NaN、无穷大数量及两者的总占比。有限值变成非有限值时绝对误差记为 Infinity |
+
+`metrics.status` 的取值为 `disabled`（关闭）、`missed`（窗口外）、`register_masked`（命中但位值未改）、`output_masked`（寄存器改写但最终输出相同）或 `propagated`（存在输出差异）。`masked` 只对应寄存器位掩蔽。
+
+`M` 为实际改写值的平均相对变化 `mean(|x′−x|/(|x|+1e-12))`，非有限改写记为 Infinity。`R` 为改写次数除以有效注入次数。保留启发式评分 `S = M × (1 + λ × Cnorm)`、`Shat = R × S`。OS 反馈可能使后续注入无需改写，R 因此降低，即使最终误差完全相同。跨模式比较请优先使用实际误差、非有限值占比和输出错误率。`metrics.legacy` 使用上一版的范围公式供对照，SEU 下为 null。
+
+## 调用与回归验证
+
+浏览器使用 `window.SA.Model`。Node.js 示例可在项目根目录运行。
+
+```js
+const { Model } = require('./js/model.js').SA;
+const result = Model.simulate({
+  N: 8, dataflow: 'WS', seed: 37,
+  fault: { m: 2, n: 3, register: 'input', bit: 25, dir: 1, mode: 'transient', cycle: 8 }
+});
+console.log(result.metrics);
+console.table(result.traceOutput(3, 3).map(({cycle, pe}) => ({
+  cycle, r: pe.r, c: pe.c, k: pe.k, golden: pe.goldenS, actual: pe.s, dirty: pe.dirty
+})));
+```
+
+模型支持 N 为 1～64。批量实验可设置 `recordCycles: false`，此时 `cycles` 和 `traceOutput()` 返回空数组。自定义输入传入 `values: { A, B }`。缺省 fault 时关闭注入。保存实验结果时请注意，标准 JSON 序列化会把 Infinity 和 NaN 转换为 null。
+
+运行 `node --test`。测试独立按输出坐标重建传播，逐拍核对操作数、部分和、注入事件、污染路径和写出坐标。浏览器控制台也可使用 `SA.Model.selfTest()` 执行内置自检。

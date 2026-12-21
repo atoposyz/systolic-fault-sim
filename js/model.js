@@ -1,11 +1,7 @@
 /* ============================================================================
- * web/js/model.js —— 脉动阵列（Systolic Array）故障传播模拟器  (v2)
+ * 脉动阵列故障传播模拟器 · v3
+ * 纯浏览器端，无依赖。入口为 window.SA.Model.simulate。
  *
- * 规格来源：web/CONTRACT.md §9（v2 定稿，覆盖 §8）。
- * 纯浏览器端、无依赖、无 ES module、无构建；加载后挂载 window.SA.Model。
- *
- * 物理模型（作者纠正版）
- * ---------------------
  * 一个 tile = 一次 N×N×N 方阵乘，K ≡ N，总周期 3N-2。
  *
  *   WS（weight stationary）：PE(r,c) 驻留 B[r][c]；
@@ -21,21 +17,10 @@
  *   OS（output stationary）：psum 驻留；A[r][k] 沿行右流、B[k][c] 沿列下流，
  *       在 τ = k+r+c 对齐，本地累加，k=N-1 时写出 C[r][c]。
  *
- * 为什么这样才对
- * --------------
- * psum 是"自上而下流经每一个 PE 的部分和流"（WS/IS）。故障 PE(m,n) 在相邻 cycle 里
- * 承载的是**不同输出行**的部分和，所以该 PE 寄存器一旦被改写，经过它的每一个部分和
- * 都错 → 该列（WS）/该行（IS）的**所有输出行/列**都错；同时被永久改写的输入/权重值
- * 还会沿通道继续流，污染下游所有 PE。因此必须区分：
- *   阵列空间 affectedPEs —— 哪些 PE 的累加器被污染（= 阵列行/列是归约下标）
- *   输出空间 affected    —— 输出矩阵 C 的哪些元素算错（t 是被归约的输入下标）
- * WS/IS 下两者不是同一套坐标（这正是 v1 的错误来源）。
- *
- * 故障注入
- * --------
- * 单比特 stuck-at（fp32：31=sign, 30..23=exponent, 22..0=mantissa）。
- * permanent：寄存器每次被写入都施加；transient：只在指定 cycle 施加。
- * 被改写的流动值会继续沿通道移位（物理正确）；驻留寄存器的 transient 只影响那一拍。
+ * 每个 PE 仅在 0 <= τ-r-c < N 时执行 MAC。输入和权重先注入再使用、转发，
+ * psum 在 MAC 后注入再写回。dirty 跟踪数据依赖，numericError 单独比较部分和。
+ * permanent 每个有效拍固定一位，transient 只在一拍固定一位，seu 翻转一次。
+ * 驻留 A/B 遇到 SEU 时保持到 tile 结束，OS 的 psum 始终通过反馈传递。
  * ==========================================================================*/
 (function (global) {
   'use strict';
@@ -43,20 +28,15 @@
   /* ==================================================================== *
    * 0. 常量
    * ==================================================================== */
-  var VERSION = '2.0';
+  var VERSION = '3.0';
   var DATAFLOWS = Object.freeze(['WS', 'OS', 'IS']);
   var REGISTERS = Object.freeze(['input', 'weight', 'psum']);
   var DEFAULT_LAMBDA = 0.8;
-  // 受影响判据：只要输出与金标准有可分辨的差异就算"算错"。
-  // 注意：无故障两遍仿真的计算完全一致，结果是逐位相同的，所以阈值只需过滤浮点噪声，
-  // 不能设成 1e-6 这类绝对阈值（否则低位尾数故障会被误判成"完全掩蔽"）。
-  // "完全掩蔽"另由"寄存器写入是否有任何一次真的被改写"来判定（metrics.changedWrites === 0）。
-  var AFFECT_TOL_REL = 1e-12;
+  var MODES = Object.freeze(['permanent', 'transient', 'seu']);
   var MAX_LOG = 200;
-  var BIG = 1e30;
 
   var REGION_TEXT = {
-    rect: '右下矩形',
+    rect: '矩形',
     row: '行',
     column: '列',
     cell: '单点',
@@ -73,7 +53,7 @@
    * ==================================================================== */
   function clampInt(value, fallback, min, max) {
     var n = Number(value);
-    if (!Number.isFinite(n)) return fallback;
+    if (!Number.isFinite(n)) n = fallback;
     n = Math.round(n);
     if (n < min) return min;
     if (n > max) return max;
@@ -100,9 +80,8 @@
 
   function fmt(x) {
     if (typeof x !== 'number' || !Number.isFinite(x)) return String(x);
-    var a = Math.abs(x);
-    if (a !== 0 && (a < 1e-4 || a >= 1e6)) return x.toExponential(3);
-    return String(Math.round(x * 1e6) / 1e6);
+    if (Object.is(x, -0)) return '-0';
+    return String(Number(x.toPrecision(9)));
   }
 
   function pushLog(log, t, text) {
@@ -111,7 +90,7 @@
   }
 
   function mulberry32(seed) {
-    var a = (seed >>> 0) || 1;
+    var a = seed >>> 0;
     return function () {
       a = (a + 0x6D2B79F5) >>> 0;
       var t = a;
@@ -121,10 +100,6 @@
     };
   }
 
-  function cellKey(r, c) {
-    return r + ',' + c;
-  }
-
   /* ==================================================================== *
    * 2. fp32 位操作
    * ==================================================================== */
@@ -132,40 +107,46 @@
     return { sign: [31, 31], exponent: [30, 23], mantissa: [22, 0] };
   }
 
-  function applyStuckAt(x, bit, dir) {
-    if (!Number.isFinite(x) || x === 0) return x;
-    var b = clampInt(bit, 0, 0, 31);
+  function fp32Bits(x) {
     F32[0] = x;
-    var u = U32[0];
-    if (dir) {
-      u = (u | (1 << b)) >>> 0;
-    } else {
-      u = (u & ~(1 << b)) >>> 0;
-    }
+    return U32[0];
+  }
+
+  function fromBits(u) {
     U32[0] = u;
     return F32[0];
+  }
+
+  function applyStuckAt(x, bit, dir) {
+    var mask = 1 << clampInt(bit, 0, 0, 31);
+    var u = fp32Bits(x);
+    return fromBits(Number(dir) ? (u | mask) : (u & ~mask));
+  }
+
+  // 寄存器按位比较，输出按数值比较。±0 数值相等，两个 NaN 视作同类异常。
+  function sameValue(a, b) {
+    return a === b || (Number.isNaN(a) && Number.isNaN(b));
   }
 
   /* ==================================================================== *
    * 3. 数据生成（确定性）
    * ==================================================================== */
-  // 幅值区间：全部为正、0.090 ≤ x < 0.120。
-  // fp32 指数落在 120~123，bit25 恒为 0；乘积 0.0081~0.0144、部分和 0.008~0.115 也都 < 0.125，
-  // 因此默认 bit=25 / stuck-at-1 会改变**每一个**操作数与部分和，传播区域是完整形状；
-  // 换成 stuck-at-0 则恰好演示"完全掩蔽"。若想要正负混合的数据，可在 UI 里换一组随机数据。
+  // seed 37 保留全正演示数据，其他种子生成混合符号。部分和的位值随数据与 N 变化。
   var MAG_RANGES = [
     [0.090, 0.120]
   ];
 
   function generateAB(N, seed) {
     var rnd = mulberry32(seed);
+    var mixedSign = (seed !== 37);
     var A = new Array(N), B = new Array(N);
-    var r, k, c, mag, v, w;
+    var r, k, c, mag, v, w, sgn;
     mag = MAG_RANGES[0];
     for (r = 0; r < N; r++) {
       A[r] = new Array(N);
       for (k = 0; k < N; k++) {
         v = mag[0] + rnd() * (mag[1] - mag[0]);
+        if (mixedSign) { sgn = rnd() < 0.5 ? -1 : 1; v = sgn * v; }
         A[r][k] = Math.fround(v);
       }
     }
@@ -173,6 +154,7 @@
       B[k] = new Array(N);
       for (c = 0; c < N; c++) {
         w = mag[0] + rnd() * (mag[1] - mag[0]);
+        if (mixedSign) { sgn = rnd() < 0.5 ? -1 : 1; w = sgn * w; }
         B[k][c] = Math.fround(w);
       }
     }
@@ -180,30 +162,24 @@
   }
 
   function normalizeValues(values, N) {
-    if (!values || typeof values !== 'object') return null;
-    var srcA = values.A, srcB = values.B;
-    if (!Array.isArray(srcA) || !Array.isArray(srcB)) return null;
-    if (srcA.length < N || srcB.length < N) return null;
-    var A = new Array(N), B = new Array(N), r, k, c, row, v;
-    for (r = 0; r < N; r++) {
-      row = srcA[r];
-      if (!row || row.length < N) return null;
-      A[r] = new Array(N);
-      for (k = 0; k < N; k++) {
-        v = Number(row[k]);
-        A[r][k] = Number.isFinite(v) ? Math.fround(v) : 0;
+    if (values == null) return null;
+    function matrix(name) {
+      var src = values[name];
+      if (!Array.isArray(src) || src.length !== N) throw new RangeError(name + ' 必须有 ' + N + ' 行');
+      var result = makeZero2D(N);
+      for (var r = 0; r < N; r++) {
+        if (!src[r] || src[r].length !== N) throw new RangeError(name + '[' + r + '] 必须有 ' + N + ' 列');
+        for (var c = 0; c < N; c++) {
+          var v = src[r][c];
+          if (!Number.isFinite(v) || !Number.isFinite(Math.fround(v))) {
+            throw new TypeError(name + '[' + r + '][' + c + '] 必须是有限的 FP32 数值');
+          }
+          result[r][c] = Math.fround(v);
+        }
       }
+      return result;
     }
-    for (k = 0; k < N; k++) {
-      row = srcB[k];
-      if (!row || row.length < N) return null;
-      B[k] = new Array(N);
-      for (c = 0; c < N; c++) {
-        v = Number(row[c]);
-        B[k][c] = Number.isFinite(v) ? Math.fround(v) : 0;
-      }
-    }
-    return { A: A, B: B };
+    return { A: matrix('A'), B: matrix('B') };
   }
 
   /* ==================================================================== *
@@ -220,17 +196,17 @@
       if (cells[i][1] > c1) c1 = cells[i][1];
     }
     if (len === 1) return 'cell';
+    if ((r1 - r0 + 1) * (c1 - c0 + 1) !== len) return 'irregular';
     if (r0 === r1) return 'row';
     if (c0 === c1) return 'column';
-    if ((r1 - r0 + 1) * (c1 - c0 + 1) === len) return 'rect';
-    return 'irregular';
+    return 'rect';
   }
 
   // 依据实际集合给出中文描述（区分"整列/列段"、"右侧整块/右下矩形"）
   function describeRegion(cells, N) {
     var type = classifyCells(cells);
     if (type === 'none') return REGION_TEXT.none;
-    if (type === 'cell') return REGION_TEXT.cell;
+    if (type === 'cell' || type === 'irregular') return REGION_TEXT[type];
     var r0 = Infinity, r1 = -Infinity, c0 = Infinity, c1 = -Infinity, i;
     for (i = 0; i < cells.length; i++) {
       if (cells[i][0] < r0) r0 = cells[i][0];
@@ -238,10 +214,14 @@
       if (cells[i][1] < c0) c0 = cells[i][1];
       if (cells[i][1] > c1) c1 = cells[i][1];
     }
-    if (type === 'row') return (c0 === 0 ? '整行' : '行段');
-    if (type === 'column') return (r0 === 0 ? '整列' : '列段');
-    if (r0 === 0 && c0 > 0) return '右侧整块（全高）';
-    if (c0 === 0 && r0 > 0) return '下侧整块';
+    if (type === 'row') return cells.length === N ? '整行' : '行段';
+    if (type === 'column') return cells.length === N ? '整列' : '列段';
+    if (cells.length === N * N) return '全阵列';
+    if (r1 === N - 1 && c1 === N - 1) {
+      if (r0 === 0) return '右侧整块（全高）';
+      if (c0 === 0) return '下侧整块';
+      return '右下矩形';
+    }
     return REGION_TEXT.rect;
   }
 
@@ -256,16 +236,12 @@
     var register = REGISTERS.indexOf(f.register) >= 0 ? f.register : 'input';
     var bit = clampInt(f.bit, 25, 0, 31);
     var dir = Number(f.dir) === 0 ? 0 : 1;
-    var mode = (f.mode === 'transient') ? 'transient' : 'permanent';
-    var lastCycle = 3 * N - 3;
+    var mode = MODES.indexOf(f.mode) >= 0 ? f.mode : 'permanent';
     var cycle = null;
-    if (mode === 'transient') {
-      var given = (f.cycle === null || f.cycle === undefined || f.cycle === '') ? NaN : Number(f.cycle);
-      if (Number.isFinite(given)) {
-        cycle = Math.round(given);
-        if (cycle < 0 || cycle > lastCycle) cycle = null;
-      }
-      if (cycle === null) cycle = m + n + Math.floor((N - 1) / 2);
+    if (mode !== 'permanent') {
+      // 明确指定的窗口外周期保留为未命中，不能悄悄改到窗口中间。
+      var given = (f.cycle == null || f.cycle === '') ? NaN : Number(f.cycle);
+      cycle = Number.isFinite(given) ? Math.round(given) : m + n + Math.floor((N - 1) / 2);
     }
     return {
       enabled: enabled, m: m, n: n, register: register,
@@ -274,274 +250,147 @@
   }
 
   /* ==================================================================== *
-   * 6. 单遍仿真（v2 核心）
-   *
-   * WS：驻留 B[r][c]；a 按行 skew 右移；psum 向下；底行写 C[t][c]
-   * IS：驻留 A[r][c]；w 按列 skew 下移；psum 向右；右边界写 C[r][t]
-   * OS：psum 驻留；a 右移、w 下移；k=N-1 时写 C[r][c]
-   *
-   * 返回 { C, cycles, dirtyCells, stats, log }
-   *   dirtyCells：阵列空间里累加器被污染的 PE 列表
+   * 6. 逐拍仿真。每个有效 MAC 对应唯一的 (输出行, 输出列, 归约下标)。
+   * 金标准按点积独立计算，不经过移位寄存器，也不读取故障路径。
    * ==================================================================== */
-  function runPass(N, dataflow, A, B, fault, withFault, record) {
-    var NN = N * N;
-    var T = 3 * N - 2;
-    var isWS = dataflow === 'WS';
-    var isIS = dataflow === 'IS';
-    var isOS = dataflow === 'OS';
-
-    var prevA = new Float64Array(NN);
-    var prevW = new Float64Array(NN);
-    var prevS = new Float64Array(NN);
-    var nextA = new Float64Array(NN);
-    var nextW = new Float64Array(NN);
-    var nextS = new Float64Array(NN);
-
-    var dirtyA = new Uint8Array(NN);
-    var dirtyW = new Uint8Array(NN);
-    var dirtyS = new Uint8Array(NN);
-    var nextDA = new Uint8Array(NN);
-    var nextDW = new Uint8Array(NN);
-    var nextDS = new Uint8Array(NN);
-
+  function goldenProduct(A, B, N) {
     var C = makeZero2D(N);
-    var written = makeZero2D(N);
-    var dirtyMap = {};
-    var cycles = record ? new Array(T) : null;
-    var log = [];
-    var stats = { writes: 0, changed: 0, ratioSum: 0 };
-    var injectedLogged = false;
-    var targetI = (withFault && fault.enabled) ? (fault.m * N + fault.n) : -1;
-    var reg = fault.register;
-    var permanent = fault.mode === 'permanent';
-    var injectCycle = fault.cycle;
-
-    var t, r, c, i, tau, k, aIn, wIn, sIn, s, dA, dW, dS, prod;
-    var isTarget, injectHere, changed, before;
-
-    pushLog(log, 0, 'v2 仿真：' + dataflow + '，' + N + '×' + N + ' 阵列，K=N=' + N +
-      '，共 ' + T + ' 周期。');
-
-    for (tau = 0; tau < T; tau++) {
-      var out = [];
-      var pes = record ? new Array(NN) : null;
-
-      for (r = 0; r < N; r++) {
-        for (c = 0; c < N; c++) {
-          i = r * N + c;
-          aIn = 0; wIn = 0; sIn = 0;
-          dA = 0; dW = 0; dS = 0;
-
-          if (isWS) {
-            /* 输入：按行 skew 右移（第 r 行晚 r 拍进入） */
-            var ka = tau - r;
-            if (c === 0) {
-              aIn = (ka >= 0 && ka < N) ? A[ka][r] : 0;
-            } else {
-              aIn = prevA[i - 1];
-              dA = dirtyA[i - 1];
-            }
-            /* 权重：驻留 */
-            wIn = B[r][c];
-            dW = 0;
-            /* 故障注入（在目标 PE 上，与列位置无关） */
-            isTarget = (i === targetI);
-            injectHere = isTarget && (permanent || tau === injectCycle);
-            if (injectHere && reg === 'input' && aIn !== 0) {
-              before = aIn;
-              aIn = applyStuckAt(aIn, fault.bit, fault.dir);
-              stats.writes++;
-              if (aIn !== before) { stats.changed++; stats.ratioSum += ratio(before, aIn); dA = 1; }
-            }
-            if (injectHere && reg === 'weight') {
-              before = wIn;
-              wIn = applyStuckAt(wIn, fault.bit, fault.dir);
-              stats.writes++;
-              if (wIn !== before) { stats.changed++; stats.ratioSum += ratio(before, wIn); dW = 1; }
-            }
-            /* psum：自上一行、上一拍传来 */
-            sIn = (r === 0) ? 0 : prevS[i - N];
-            dS = (r === 0) ? 0 : dirtyS[i - N];
-
-            prod = Math.fround(aIn * wIn);
-            s = Math.fround(sIn + prod);
-
-            if (dA || dW) dS = 1;
-
-            isTarget = (i === targetI);
-            injectHere = isTarget && (permanent || tau === injectCycle);
-            if (injectHere && reg === 'psum') {
-              before = s;
-              s = applyStuckAt(s, fault.bit, fault.dir);
-              stats.writes++;
-              if (s !== before) { stats.changed++; stats.ratioSum += ratio(before, s); dS = 1; }
-            }
-
-            nextA[i] = aIn; nextW[i] = wIn; nextS[i] = s;
-            nextDA[i] = dA ? 1 : 0; nextDW[i] = dW ? 1 : 0; nextDS[i] = dS ? 1 : 0;
-            if (dS) dirtyMap[cellKey(r, c)] = 1;
-
-            if (r === N - 1) {
-              t = tau - (N - 1) - c;
-              if (t >= 0 && t < N) {
-                C[t][c] = s;
-                written[t][c] = 1;
-                out.push({ r: r, c: c, t: t, value: s });
-              }
-            }
-            if (record) pes[i] = { r: r, c: c, a: aIn, w: wIn, s: s, faulted: !!(dA || dW || dS), dirty: !!dS };
-
-          } else if (isIS) {
-            /* 输入：驻留（与行/列位置无关，恒为 A[r][c]） */
-            aIn = A[r][c];
-            /* 权重：按列 skew 下移（第 c 列晚 c 拍进入） */
-            var kw = tau - c;
-            if (r === 0) {
-              wIn = (kw >= 0 && kw < N) ? B[c][kw] : 0;
-            } else {
-              wIn = prevW[i - N];
-              dW = dirtyW[i - N];
-            }
-            /* 故障注入（在目标 PE 上，与行位置无关） */
-            isTarget = (i === targetI);
-            injectHere = isTarget && (permanent || tau === injectCycle);
-            if (injectHere && reg === 'input') {
-              before = aIn;
-              aIn = applyStuckAt(aIn, fault.bit, fault.dir);
-              stats.writes++;
-              if (aIn !== before) { stats.changed++; stats.ratioSum += ratio(before, aIn); dA = 1; }
-            }
-            if (injectHere && reg === 'weight' && wIn !== 0) {
-              before = wIn;
-              wIn = applyStuckAt(wIn, fault.bit, fault.dir);
-              stats.writes++;
-              if (wIn !== before) { stats.changed++; stats.ratioSum += ratio(before, wIn); dW = 1; }
-            }
-            /* psum：自左邻、上一拍传来 */
-            sIn = (c === 0) ? 0 : prevS[i - 1];
-            dS = (c === 0) ? 0 : dirtyS[i - 1];
-
-            prod = Math.fround(aIn * wIn);
-            s = Math.fround(sIn + prod);
-            if (dA || dW) dS = 1;
-
-            isTarget = (i === targetI);
-            injectHere = isTarget && (permanent || tau === injectCycle);
-            if (injectHere && reg === 'psum') {
-              before = s;
-              s = applyStuckAt(s, fault.bit, fault.dir);
-              stats.writes++;
-              if (s !== before) { stats.changed++; stats.ratioSum += ratio(before, s); dS = 1; }
-            }
-
-            nextA[i] = aIn; nextW[i] = wIn; nextS[i] = s;
-            nextDA[i] = dA ? 1 : 0; nextDW[i] = dW ? 1 : 0; nextDS[i] = dS ? 1 : 0;
-            if (dS) dirtyMap[cellKey(r, c)] = 1;
-
-            if (c === N - 1) {
-              t = tau - r - (N - 1);
-              if (t >= 0 && t < N) {
-                C[r][t] = s;
-                written[r][t] = 1;
-                out.push({ r: r, c: c, t: t, value: s });
-              }
-            }
-            if (record) pes[i] = { r: r, c: c, a: aIn, w: wIn, s: s, faulted: !!(dA || dW || dS), dirty: !!dS };
-
-          } else { /* OS */
-            k = tau - r - c;
-            var active = (k >= 0 && k < N);
-            /* 输入右移 */
-            if (c === 0) {
-              aIn = active ? A[r][k] : 0;
-              dA = 0;
-            } else {
-              aIn = prevA[i - 1];
-              dA = dirtyA[i - 1];
-            }
-            /* 权重下移 */
-            if (r === 0) {
-              wIn = active ? B[k][c] : 0;
-              dW = 0;
-            } else {
-              wIn = prevW[i - N];
-              dW = dirtyW[i - N];
-            }
-            isTarget = (i === targetI);
-            injectHere = active && isTarget && (permanent || tau === injectCycle);
-            if (injectHere && reg === 'input') {
-              before = aIn;
-              aIn = applyStuckAt(aIn, fault.bit, fault.dir);
-              stats.writes++;
-              if (aIn !== before) { stats.changed++; stats.ratioSum += ratio(before, aIn); dA = 1; }
-            }
-            if (injectHere && reg === 'weight') {
-              before = wIn;
-              wIn = applyStuckAt(wIn, fault.bit, fault.dir);
-              stats.writes++;
-              if (wIn !== before) { stats.changed++; stats.ratioSum += ratio(before, wIn); dW = 1; }
-            }
-
-            s = prevS[i];
-            dS = dirtyS[i];
-            if (active) {
-              s = Math.fround(s + Math.fround(aIn * wIn));
-              if (dA || dW) dS = 1;
-            }
-            if (injectHere && reg === 'psum') {
-              before = s;
-              s = applyStuckAt(s, fault.bit, fault.dir);
-              stats.writes++;
-              if (s !== before) { stats.changed++; stats.ratioSum += ratio(before, s); dS = 1; }
-            }
-
-            nextA[i] = aIn; nextW[i] = wIn; nextS[i] = s;
-            nextDA[i] = dA ? 1 : 0; nextDW[i] = dW ? 1 : 0; nextDS[i] = dS ? 1 : 0;
-            if (dS) dirtyMap[cellKey(r, c)] = 1;
-
-            if (active && k === N - 1) {
-              C[r][c] = s;
-              written[r][c] = 1;
-              out.push({ r: r, c: c, t: c, value: s });
-            }
-            if (record) pes[i] = { r: r, c: c, a: aIn, w: wIn, s: s, faulted: !!(dA || dW || dS), dirty: !!dS };
-          }
-        }
+    var partials = new Float32Array(N * N * N);
+    for (var i = 0; i < N; i++) for (var j = 0; j < N; j++) {
+      var sum = 0;
+      for (var k = 0; k < N; k++) {
+        sum = Math.fround(sum + Math.fround(A[i][k] * B[k][j]));
+        partials[(i * N + j) * N + k] = sum;
       }
-
-      if (record) cycles[tau] = { t: tau, pes: pes, out: out };
-
-      var tmp;
-      tmp = prevA; prevA = nextA; nextA = tmp;
-      tmp = prevW; prevW = nextW; nextW = tmp;
-      tmp = prevS; prevS = nextS; nextS = tmp;
-      tmp = dirtyA; dirtyA = nextDA; nextDA = tmp;
-      tmp = dirtyW; dirtyW = nextDW; nextDW = tmp;
-      tmp = dirtyS; dirtyS = nextDS; nextDS = tmp;
+      C[i][j] = sum;
     }
-
-    if (withFault && fault.enabled && !injectedLogged) {
-      pushLog(log, 0, '注入未生效（该寄存器的目标位在本次数据下未被改写）。');
-    }
-
-    var dirtyCells = Object.keys(dirtyMap).map(function (key) {
-      var parts = key.split(',');
-      return [Number(parts[0]), Number(parts[1])];
-    });
-
-    return { C: C, cycles: cycles, dirtyCells: dirtyCells, stats: stats, log: log, written: written };
+    return { C: C, partials: partials };
   }
 
-  function ratio(before, after) {
-    var denom = Math.abs(before) + 1e-12;
-    var v = Math.abs(after - before) / denom;
-    return Number.isFinite(v) ? v : 1;
+  function registers(size) {
+    return {
+      a: new Float32Array(size), w: new Float32Array(size), s: new Float32Array(size),
+      da: new Uint8Array(size), dw: new Uint8Array(size), ds: new Uint8Array(size)
+    };
+  }
+
+  function inject(value, fault, stats, tau, log) {
+    var before = fp32Bits(value);
+    var mask = 1 << fault.bit;
+    var after = (fault.mode === 'seu' ? before ^ mask :
+      (fault.dir ? before | mask : before & ~mask)) >>> 0;
+    stats.writes++;
+    if (before === after) return value;
+    var result = fromBits(after);
+    stats.changed++;
+    stats.ratioSum += Number.isFinite(result) && Number.isFinite(value)
+      ? Math.abs(result - value) / (Math.abs(value) + 1e-12) : Infinity;
+    if (stats.changed === 1) {
+      stats.firstChange = { cycle: tau, before: value, after: result, beforeBits: before, afterBits: after };
+      pushLog(log, tau, '首次改写 PE(' + fault.m + ',' + fault.n + ').' + fault.register +
+        ' ' + fmt(value) + ' → ' + fmt(result) + '。');
+    }
+    return result;
+  }
+
+  function runPass(N, dataflow, A, B, fault, record, partials) {
+    var T = 3 * N - 2, size = N * N;
+    var ws = dataflow === 'WS', is = dataflow === 'IS', os = dataflow === 'OS';
+    var prev = registers(size), next = registers(size);
+    var C = makeZero2D(N), cycles = [], log = [];
+    var stats = { writes: 0, changed: 0, ratioSum: 0, firstChange: null };
+    var firstDirty = new Int32Array(size).fill(-1);
+    var dirtyCells = [], dirtyMacCount = 0, numericMacCount = 0;
+    var target = fault.enabled ? fault.m * N + fault.n : -1;
+    var reg = fault.register;
+    var held = null; // 仅驻留的 A/B 遇到 SEU 时持有翻转后的副本。
+    pushLog(log, 0, dataflow + '，' + N + '×' + N + ' 阵列，共 ' + T + ' 周期。');
+
+    for (var tau = 0; tau < T; tau++) {
+      var pes = record ? new Array(size) : null;
+      var out = [], activeCount = 0, dirtyCount = 0, errorCount = 0;
+      for (var r = 0; r < N; r++) for (var c = 0; c < N; c++) {
+        var i = r * N + c, t = tau - r - c;
+        if (t < 0 || t >= N) {
+          // 每个 PE 的有效窗口连续。窗口外没有下游有效读，OS 的最终和保留在本地。
+          if (record) pes[i] = {
+            r: r, c: c, active: false, faulted: false, dirty: false, numericError: false,
+            a: is ? (i === target && held !== null ? held : A[r][c]) : 0,
+            w: ws ? (i === target && held !== null ? held : B[r][c]) : 0,
+            s: os && t >= N ? C[r][c] : 0
+          };
+          continue;
+        }
+
+        activeCount++;
+        var row = ws ? t : r, col = is ? t : c, k = ws ? r : (is ? c : t);
+        var a = is ? A[r][c] : (c === 0 ? A[row][k] : prev.a[i - 1]);
+        var w = ws ? B[r][c] : (r === 0 ? B[k][col] : prev.w[i - N]);
+        var da = !is && c > 0 && prev.da[i - 1] === 1;
+        var dw = !ws && r > 0 && prev.dw[i - N] === 1;
+        var src = ws ? i - N : (is ? i - 1 : i);
+        var sum = k === 0 ? 0 : prev.s[src];
+        var ds = k > 0 && prev.ds[src] === 1;
+        var hit = i === target && (fault.mode === 'permanent' || tau === fault.cycle);
+        var changedBefore = stats.changed;
+
+        if (i === target && held !== null) {
+          if (is) { a = held; da = true; }
+          if (ws) { w = held; dw = true; }
+        }
+        if (hit && reg === 'input') {
+          a = inject(a, fault, stats, tau, log);
+          da = stats.changed !== changedBefore;
+          if (is && fault.mode === 'seu') held = a;
+        }
+        if (hit && reg === 'weight') {
+          w = inject(w, fault, stats, tau, log);
+          dw = stats.changed !== changedBefore;
+          if (ws && fault.mode === 'seu') held = w;
+        }
+        sum = Math.fround(sum + Math.fround(a * w));
+        if (hit && reg === 'psum') sum = inject(sum, fault, stats, tau, log);
+        var faulted = stats.changed !== changedBefore;
+        ds = ds || da || dw || faulted;
+
+        next.a[i] = a; next.w[i] = w; next.s[i] = sum;
+        next.da[i] = da; next.dw[i] = dw; next.ds[i] = ds;
+        var goldenSum = partials[(row * N + col) * N + k];
+        var numericError = !sameValue(sum, goldenSum);
+        if (numericError) errorCount++;
+        if (ds) {
+          dirtyCount++;
+          if (firstDirty[i] < 0) {
+            firstDirty[i] = tau;
+            dirtyCells.push([r, c]);
+          }
+        }
+        if (k === N - 1) {
+          C[row][col] = sum;
+          if (record) out.push({ r: r, c: c, t: ws ? row : col, row: row, col: col, value: sum });
+        }
+        if (record) pes[i] = {
+          r: r, c: c, a: a, w: w, s: sum, active: true, row: row, col: col, k: k,
+          faulted: faulted, dirty: ds, numericError: numericError, goldenS: goldenSum
+        };
+      }
+      dirtyMacCount += dirtyCount;
+      numericMacCount += errorCount;
+      if (record) cycles.push({
+        t: tau, pes: pes, out: out, activeCount: activeCount, dirtyCount: dirtyCount, errorCount: errorCount
+      });
+      var tmp = prev; prev = next; next = tmp;
+    }
+    return {
+      C: C, cycles: cycles, dirtyCells: dirtyCells, firstDirty: firstDirty,
+      dirtyMacCount: dirtyMacCount, numericMacCount: numericMacCount, stats: stats, log: log
+    };
   }
 
   /* ==================================================================== *
    * 7. 对外主接口
    * ==================================================================== */
-  function simulateOnce(opts) {
+  function simulate(opts) {
     var o = (opts && typeof opts === 'object') ? opts : {};
     var N = clampInt(o.N, 8, 1, 64);
     var dataflow = DATAFLOWS.indexOf(o.dataflow) >= 0 ? o.dataflow : 'WS';
@@ -556,108 +405,78 @@
     var A = ab.A, B = ab.B;
     var fault = normalizeFault(o.fault, N);
 
-    // 金标准：同一 schedule，不注入
-    var goldenPass = runPass(N, dataflow, A, B, fault, false, false);
-    var faultyPass = runPass(N, dataflow, A, B, fault, true, recordCycles);
-
-    var goldenC = goldenPass.C;
-    var faultyC = faultyPass.C;
-
-    /* ---- 误差与受影响输出（输出空间） ---- */
-    var maxAbsGolden = 0, r, c;
-    for (r = 0; r < N; r++) for (c = 0; c < N; c++) {
-      var gv = Math.abs(goldenC[r][c]);
-      if (gv > maxAbsGolden) maxAbsGolden = gv;
-    }
-    var tol = AFFECT_TOL_REL * Math.max(1, maxAbsGolden);
-
-    var abs = makeZero2D(N), rel = makeZero2D(N);
-    var cells = [], maxAbsErr = 0, frobG2 = 0, frobD2 = 0;
-    for (r = 0; r < N; r++) for (c = 0; c < N; c++) {
-      var g = goldenC[r][c], fv = faultyC[r][c], ad;
-      if (g === fv) ad = 0;
-      else if (Number.isNaN(g) && Number.isNaN(fv)) ad = 0;
-      else if (Number.isFinite(g) && Number.isFinite(fv)) ad = Math.abs(fv - g);
-      else ad = BIG;
+    var golden = goldenProduct(A, B, N);
+    var pass = runPass(N, dataflow, A, B, fault, recordCycles, golden.partials);
+    var goldenC = golden.C, faultyC = pass.C;
+    var abs = makeZero2D(N), rel = makeZero2D(N), cells = [];
+    var maxAbsErr = 0, frobG2 = 0, frobD2 = 0;
+    var nanCount = 0, infCount = 0, goldenNonFinite = 0;
+    for (var r = 0; r < N; r++) for (var c = 0; c < N; c++) {
+      var g = goldenC[r][c], fv = faultyC[r][c];
+      if (Number.isNaN(fv)) nanCount++;
+      else if (!Number.isFinite(fv)) infCount++;
+      if (!Number.isFinite(g)) goldenNonFinite++;
+      // 参考和实测使用相同的 FP32 舍入顺序，可直接比较，不设全局容差。
+      var ad = sameValue(g, fv) ? 0 :
+        (Number.isFinite(g) && Number.isFinite(fv) ? Math.abs(fv - g) : Infinity);
       abs[r][c] = ad;
-      var rl = ad / (Math.abs(g) + 1e-12);
-      rel[r][c] = Number.isFinite(rl) ? rl : BIG;
+      rel[r][c] = ad === 0 ? 0 : (!Number.isFinite(g) || g === 0 ? Infinity : ad / Math.abs(g));
       if (ad > maxAbsErr) maxAbsErr = ad;
-      if (ad > tol) cells.push([r, c]);
-      var gs = Number.isFinite(g) ? g : 0;
-      var ds = Number.isFinite(fv) ? (fv - g) : BIG;
-      frobG2 += gs * gs;
-      frobD2 += ds * ds;
+      if (ad > 0) cells.push([r, c]);
+      frobG2 += g * g;
+      frobD2 += ad * ad;
     }
+    // 非有限基准无法定义相对误差。零基准从零变成非零按无穷大报告。
+    var relErr = goldenNonFinite ? null : (frobD2 === 0 ? 0 : Math.sqrt(frobD2 / frobG2));
+    var pPe = pass.dirtyCells.length, pOut = cells.length, pMac = pass.dirtyMacCount;
+    var potential = pPe * N, pMax = N * N * N;
+    var Cnorm = pMac / pMax;
+    var stats = pass.stats;
+    var M = stats.changed ? stats.ratioSum / stats.changed : 0;
+    var R = stats.writes ? stats.changed / stats.writes : 0;
+    var S = M * (1 + lambda * Cnorm);
+    var Shat = R * S;
+    // 仅用于复算旧实验。SEU 在旧版中没有对应的定义。
+    var legacyMin = fault.mode === 'permanent' ? N : 1;
+    var legacyMac = fault.mode === 'permanent' ? potential : pMac;
+    var legacyC = legacyMac && pMax > legacyMin ? (legacyMac - legacyMin) / (pMax - legacyMin) : 0;
+    var legacyS = M * (1 + lambda * legacyC);
+    var status = !fault.enabled ? 'disabled' : !stats.writes ? 'missed' :
+      !stats.changed ? 'register_masked' : !pOut ? 'output_masked' : 'propagated';
 
-    var relErr = Math.sqrt(frobD2) / Math.max(Math.sqrt(frobG2), 1e-30);
-    if (!Number.isFinite(relErr)) relErr = BIG;
-
-    /* ---- 指标 ---- */
-    var dirtyCells = (fault.enabled && faultyPass.stats.changed > 0) ? faultyPass.dirtyCells : [];
-    if (!fault.enabled) dirtyCells = [];
-    var pPe = dirtyCells.length;                 // 阵列空间
-    var pOut = cells.length;                     // 输出空间
-    var pMac = pPe * N;
-    var pMin = N, pMax = N * N * N;
-    var Cnorm = (pMax > pMin) ? (pMac - pMin) / (pMax - pMin) : 0;
-    if (!Number.isFinite(Cnorm)) Cnorm = 0;
-    Cnorm = Math.min(1, Math.max(0, Cnorm));
-
-    var M = 0, R = 0;
-    if (fault.enabled && faultyPass.stats.changed > 0) {
-      M = faultyPass.stats.ratioSum / faultyPass.stats.changed;
-      if (!Number.isFinite(M)) M = 0;
-    }
-    if (fault.enabled && faultyPass.stats.writes > 0) {
-      R = faultyPass.stats.changed / faultyPass.stats.writes;
-      if (!Number.isFinite(R)) R = 0;
-    }
-    R = Math.min(1, Math.max(0, R));
-
-    var S = M + lambda * Cnorm * M;
-    var Shat = R * M * (1 + lambda * Cnorm);
-
-    /* ---- 两套掩码 ---- */
     var affectedPEs = {
-      cells: dirtyCells,
-      p_pe: pPe,
-      type: classifyCells(dirtyCells),
-      text: describeRegion(dirtyCells, N)
+      cells: pass.dirtyCells, firstDirty: pass.firstDirty, p_pe: pPe,
+      type: classifyCells(pass.dirtyCells), text: describeRegion(pass.dirtyCells, N)
     };
     var affected = {
-      cells: cells,
-      p_pe: pOut,
-      p_mac: pOut * N,
-      type: classifyCells(cells),
-      text: describeRegion(cells, N)
+      cells: cells, p_out: pOut, p_pe: pOut, // 历史字段 affected.p_pe 仍是输出数
+      p_mac: pMac, type: classifyCells(cells), text: describeRegion(cells, N)
     };
-
-    var log = faultyPass.log;
-    if (o.values && !values) {
-      log.unshift({ t: 0, text: 'values 维度不合法（需要 A、B 均为 N×N），已回退到 seed 生成数据。' });
-    }
-    pushLog(log, totalCycles - 1,
-      '结束：阵列空间 p_pe=' + pPe + '，输出空间 p_out=' + pOut +
-      '，M=' + fmt(M) + '，R=' + fmt(R) + '，C(' + pPe + ')=' + fmt(Cnorm) +
-      '，S=' + fmt(S) + '，Ŝ=' + fmt(Shat) + '，relErr=' + fmt(relErr) + '。');
+    var log = pass.log;
+    if (status === 'missed') pushLog(log, 0, '指定周期 ' + fault.cycle + ' 未命中目标 PE 的有效窗口。');
+    if (status === 'register_masked') pushLog(log, totalCycles - 1, '寄存器掩蔽，目标位已等于固定值。');
+    if (status === 'output_masked') pushLog(log, totalCycles - 1, '寄存器已改写，最终输出数值未变。');
+    pushLog(log, totalCycles - 1, '结束，污染 PE ' + pPe + '，污染 MAC ' + pMac +
+      '，部分和数值变化 ' + pass.numericMacCount + '，输出变化 ' + pOut + '，relErr=' + fmt(relErr) + '。');
 
     var metrics = {
+      status: status, masked: status === 'register_masked', outputMasked: status === 'output_masked',
+      writes: stats.writes, changedWrites: stats.changed, firstChange: stats.firstChange,
+      p_pe: pPe, p_mac: pMac, p_mac_actual: pMac, p_mac_potential: potential,
+      p_mac_numeric: pass.numericMacCount, p_out: pOut, p_numeric: pOut, outputRate: pOut / (N * N),
+      nanCount: nanCount, infCount: infCount, nonFiniteRate: (nanCount + infCount) / (N * N),
+      goldenNonFinite: goldenNonFinite, relErr: relErr, maxAbsErr: maxAbsErr,
       M: M, R: R, Cnorm: Cnorm, lambda: lambda, S: S, Shat: Shat,
-      relErr: relErr, maxAbsErr: maxAbsErr,
-      p_pe: pPe, p_mac: pMac, p_out: pOut, p_numeric: pOut, masked: false,
-      // 寄存器层面的统计：writes = 故障寄存器被真正写入的次数，
-      // changedWrites = 其中被 stuck-at 真正改写的次数（=0 才是"完全掩蔽"）
-      writes: fault.enabled ? faultyPass.stats.writes : 0,
-      changedWrites: fault.enabled ? faultyPass.stats.changed : 0
+      legacy: fault.mode === 'seu' ? null : { p_mac: legacyMac, Cnorm: legacyC, S: legacyS, Shat: R * legacyS }
     };
 
     return {
+      inputs: ab,
       config: {
         N: N, K: N, dataflow: dataflow, fault: fault, seed: seed
       },
       totalCycles: totalCycles,
-      cycles: recordCycles ? faultyPass.cycles : [],
+      cycles: pass.cycles,
       golden: { C: goldenC },
       faulty: { C: faultyC },
       delta: { abs: abs, rel: rel },
@@ -671,6 +490,19 @@
         end: fault.m + fault.n + N - 1,
         count: N
       },
+      // 一个输出的全部归约步骤，按实际执行周期排序。未记录逐拍数据时返回空数组。
+      traceOutput: function (row, col) {
+        if (!recordCycles || !Number.isInteger(row) || !Number.isInteger(col) ||
+            row < 0 || row >= N || col < 0 || col >= N) return [];
+        var trace = [];
+        for (var k = 0; k < N; k++) {
+          var r = dataflow === 'WS' ? k : row;
+          var c = dataflow === 'IS' ? k : col;
+          var tau = row + col + k;
+          trace.push({ cycle: tau, pe: pass.cycles[tau].pes[r * N + c] });
+        }
+        return trace;
+      },
       cellInfo: function (row, col) {
         var rr = Math.floor(Number(row)), cc = Math.floor(Number(col));
         if (!(rr >= 0 && rr < N && cc >= 0 && cc < N)) return null;
@@ -678,36 +510,14 @@
           golden: goldenC[rr][cc],
           faulty: faultyC[rr][cc],
           absErr: abs[rr][cc],
-          affected: abs[rr][cc] > tol
+          affected: abs[rr][cc] > 0
         };
       }
     };
   }
 
-  /* ---- 包装层：换种子重试 / masked ---- */
-  function cloneOpts(o) {
-    var c = {};
-    if (o && typeof o === 'object') {
-      for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) c[k] = o[k];
-    }
-    return c;
-  }
-
-  function simulate(opts) {
-    var o = (opts && typeof opts === 'object') ? opts : {};
-    var res = simulateOnce(o);
-
-    // 数据种子固定（默认 37）。被掩蔽时**不再自动换种子**：
-    // 换数据会让不同 bit / 不同配置的结果不在同一组 A、B 上，破坏可复现性。
-    // 掩蔽是数据巧合（该位本来就等于 stuck 值），如实报告，由用户换 bit / 方向 / 数据。
-    var masked = !!res.config.fault.enabled && res.metrics.changedWrites === 0;
-    res.usedSeed = res.config.seed;
-    res.metrics.masked = masked;
-    return res;
-  }
-
   /* ==================================================================== *
-   * 8. 自检（v2：18 个形状断言）
+   * 8. 自检
    * ==================================================================== */
   function fixedValues(N) {
     var A = new Array(N), B = new Array(N), r, k, c;
@@ -774,7 +584,7 @@
     });
 
     /* 2. 18 个形状/计数（阵列空间 + 输出空间） */
-    check('2. 九种组合的两套掩码（阵列空间 / 输出空间）符合 CONTRACT §9.6', function () {
+    check('2. 九种组合的阵列与输出掩码符合预期', function () {
       var EXPECT = {
         WS: {
           input: { pe: ['rect', 30], out: ['rect', 40] },
@@ -829,7 +639,9 @@
       if (y === 0.1) bad.push('0.1 的 bit25 stuck-at-1 未改变');
       if (applyStuckAt(y, 25, 1) !== y) bad.push('bit25 不幂等');
       if (applyStuckAt(1.0, 23, 0) !== 0.5) bad.push('bit23 清 0 未把 1.0 变成 0.5');
-      if (applyStuckAt(0, 25, 1) !== 0) bad.push('0 被改变');
+      if (applyStuckAt(0, 30, 1) !== 2.0) bad.push('0 的 bit30 stuck-at-1 未变成 2.0');
+      if (applyStuckAt(0, 25, 0) !== 0) bad.push('0 的 bit25 stuck-at-0 被改变');
+      if (!(applyStuckAt(0, 25, 1) > 0)) bad.push('0 的 bit25 stuck-at-1 未变为正数');
       if (!Number.isNaN(applyStuckAt(NaN, 25, 1))) bad.push('NaN 被改变');
       if (applyStuckAt(Infinity, 25, 1) !== Infinity) bad.push('Infinity 被改变');
       var bf = bitField();
@@ -851,7 +663,7 @@
       if (a.p_pe !== a.cells.length) bad.push('affected.p_pe 不等于 cells 长度');
       if (m.p_pe !== p.p_pe) bad.push('metrics.p_pe 与 affectedPEs 不一致');
       if (m.p_out !== a.p_pe) bad.push('metrics.p_out 与 affected 不一致');
-      if (m.p_mac !== m.p_pe * N) bad.push('p_mac 不等于 p_pe*N');
+      if (m.p_mac !== 240 || m.Cnorm !== 240 / 512) bad.push('污染 MAC 计数或占比错误');
       if (!(m.Cnorm >= 0 && m.Cnorm <= 1)) bad.push('Cnorm 越界');
       if (!(Number.isFinite(m.relErr) && m.relErr >= 0)) bad.push('relErr 非法');
       if (!(Number.isFinite(m.M) && m.M >= 0)) bad.push('M 非法');
@@ -903,6 +715,142 @@
       return { ok: bad.length === 0, detail: bad.length === 0 ? '三种 dataflow 均归零' : bad.join('；') };
     });
 
+    /* 7. active 窗口门控与 R 准确性 */
+    check('7. WS/IS active 窗口门控：writes=N、R=1 且空闲拍无虚假 dirty', function () {
+      var bad = [];
+      var cases = [
+        ['WS', 'psum'],
+        ['IS', 'psum'],
+        ['WS', 'weight'],
+        ['IS', 'input']
+      ];
+      for (var ci = 0; ci < cases.length; ci++) {
+        var df = cases[ci][0], rg = cases[ci][1];
+        var res = simulate({
+          N: N, dataflow: df, values: V,
+          fault: { enabled: true, m: M_PE, n: M_COL, register: rg, bit: 25, dir: 1, mode: 'permanent' },
+          recordCycles: true
+        });
+        if (res.metrics.writes !== N) bad.push(df + '/' + rg + ' writes=' + res.metrics.writes + ' (期望 ' + N + ')');
+        if (Math.abs(res.metrics.R - 1) > 1e-12) bad.push(df + '/' + rg + ' R=' + fmt(res.metrics.R) + ' (期望 1)');
+        var idleDirty = 0;
+        for (var ti = 0; ti < res.cycles.length; ti++) {
+          var cyc = res.cycles[ti];
+          for (var pi = 0; pi < cyc.pes.length; pi++) {
+            var pe = cyc.pes[pi];
+            var tc = cyc.t - pe.r - pe.c;
+            if (pe.dirty && (tc < 0 || tc >= N)) idleDirty++;
+          }
+        }
+        if (idleDirty > 0) bad.push(df + '/' + rg + ' 存在 ' + idleDirty + ' 个空闲拍 dirty');
+      }
+      return {
+        ok: bad.length === 0,
+        detail: bad.length === 0 ? 'WS/IS 四个关键组合均满足 writes=8、R=1、空闲拍 0 污染' : bad.join('；')
+      };
+    });
+
+    /* 8. transient 精确 MAC 计数与窗口外不生效 */
+    check('8. transient 模式精确 p_mac 且窗口外注入标为 missed', function () {
+      var bad = [];
+      var rIn = simulate({
+        N: N, dataflow: 'WS', values: V,
+        fault: { enabled: true, m: M_PE, n: M_COL, register: 'input', bit: 25, dir: 1, mode: 'transient' },
+        recordCycles: false
+      });
+      if (rIn.metrics.p_mac !== 30) bad.push('WS/input/transient p_mac=' + rIn.metrics.p_mac + ' (期望 30)');
+
+      var rW = simulate({
+        N: N, dataflow: 'WS', values: V,
+        fault: { enabled: true, m: M_PE, n: M_COL, register: 'weight', bit: 25, dir: 1, mode: 'transient' },
+        recordCycles: false
+      });
+      if (rW.metrics.p_mac !== 6 || rW.metrics.p_out !== 1) {
+        bad.push('WS/weight/transient p_mac=' + rW.metrics.p_mac + ', p_out=' + rW.metrics.p_out + ' (期望 6, 1)');
+      }
+
+      for (var di = 0; di < DATAFLOWS.length; di++) {
+        for (var ri = 0; ri < REGISTERS.length; ri++) {
+          var rIdle = simulate({
+            N: N, dataflow: DATAFLOWS[di], values: V,
+            fault: { enabled: true, m: M_PE, n: M_COL, register: REGISTERS[ri], bit: 25, dir: 1, mode: 'transient', cycle: 0 },
+            recordCycles: false
+          });
+          var m = rIdle.metrics;
+          if (m.p_pe !== 0 || m.p_out !== 0 || m.p_mac !== 0 || m.S !== 0 || m.masked || m.writes !== 0 || m.status !== 'missed') {
+            bad.push(DATAFLOWS[di] + '/' + REGISTERS[ri] + ' cycle=0 应未命中');
+          }
+        }
+      }
+      return {
+        ok: bad.length === 0,
+        detail: bad.length === 0 ? 'WS/input=30、WS/weight=6(p_out=1)，且 9 组合 cycle=0 均未命中' : bad.join('；')
+      };
+    });
+
+    /* 9. faulted 标记、注入日志、溢出 M 与活跃零操作数 */
+    check('9. pe.faulted 精确性、日志一致性、溢出 M 与全零矩阵注入', function () {
+      var bad = [];
+      var rLog = simulate({
+        N: N, dataflow: 'WS', values: V,
+        fault: { enabled: true, m: M_PE, n: M_COL, register: 'input', bit: 25, dir: 1, mode: 'permanent' },
+        recordCycles: true
+      });
+      var wrongFaulted = 0;
+      for (var ti = 0; ti < rLog.cycles.length; ti++) {
+        var pes = rLog.cycles[ti].pes;
+        for (var pi = 0; pi < pes.length; pi++) {
+          var pe = pes[pi];
+          if (pe.faulted && (pe.r !== M_PE || pe.c !== M_COL)) wrongFaulted++;
+        }
+      }
+      if (wrongFaulted > 0) bad.push('非目标 PE 出现 ' + wrongFaulted + ' 次 faulted=true');
+      var hasFalseLog = rLog.log.some(function (entry) { return entry.text.indexOf('注入未生效') >= 0; });
+      if (hasFalseLog) bad.push('生效时日志误报注入未生效');
+
+      // 溢出测试：2.0e38 * 0.25 累加 4 次金标准为 2.0e38（有限）；bit 23 置 1 变为 Infinity/NaN
+      var N4 = 4, Ao = makeZero2D(N4), Bo = makeZero2D(N4), rr, cc;
+      for (rr = 0; rr < N4; rr++) for (cc = 0; cc < N4; cc++) {
+        Ao[rr][cc] = Math.fround(2.0e38);
+        Bo[rr][cc] = Math.fround(0.25);
+      }
+      var rOv = simulate({
+        N: N4, dataflow: 'WS', values: { A: Ao, B: Bo },
+        fault: { enabled: true, m: 1, n: 1, register: 'input', bit: 23, dir: 1, mode: 'permanent' },
+        recordCycles: false
+      });
+      if (rOv.metrics.relErr !== Infinity || rOv.metrics.nanCount !== 12 || rOv.metrics.M !== Infinity) bad.push('溢出 M=' + rOv.metrics.M + ' (期望 >= 1e20)');
+
+      // 全零矩阵活跃拍 stuck-at-1
+      var Az = makeZero2D(N4), Bz = makeZero2D(N4);
+      for (rr = 0; rr < N4; rr++) for (cc = 0; cc < N4; cc++) Bz[rr][cc] = 1.0;
+      var rZ = simulate({
+        N: N4, dataflow: 'WS', values: { A: Az, B: Bz },
+        fault: { enabled: true, m: 1, n: 1, register: 'input', bit: 30, dir: 1, mode: 'permanent' },
+        recordCycles: false
+      });
+      if (rZ.metrics.changedWrites !== N4 || !(rZ.metrics.p_out > 0)) {
+        bad.push('全零矩阵 bit30 stuck-at-1 未触发：changed=' + rZ.metrics.changedWrites + ', p_out=' + rZ.metrics.p_out);
+      }
+
+      return {
+        ok: bad.length === 0,
+        detail: bad.length === 0 ? 'faulted 零误标、日志一致、溢出 M=' + fmt(rOv.metrics.M) + '、全零矩阵生效' : bad.join('；')
+      };
+    });
+
+    check('10. 驻留位翻转保持到 tile 结束，单拍扰动只影响当拍', function () {
+      var good = true;
+      ['WS', 'IS'].forEach(function (df) {
+        var f = { m: 2, n: 3, bit: 25, dir: 1, register: df === 'WS' ? 'weight' : 'input', cycle: 8 };
+        var one = simulate({ dataflow: df, fault: Object.assign({}, f, { mode: 'transient' }) });
+        var held = simulate({ dataflow: df, fault: Object.assign({}, f, { mode: 'seu' }) });
+        good = good && one.metrics.p_out === 1 && held.metrics.p_out === 5 &&
+          held.metrics.changedWrites === 1 && held.metrics.p_mac === 5 * held.metrics.p_pe;
+      });
+      return { ok: good, detail: 'WS 权重与 IS 输入，cycle 8 至 12' };
+    });
+
     var pass = true;
     for (var i = 0; i < results.length; i++) if (!results[i].ok) pass = false;
     return { pass: pass, results: results };
@@ -916,7 +864,10 @@
     VERSION: VERSION,
     DATAFLOWS: DATAFLOWS,
     REGISTERS: REGISTERS,
+    MODES: MODES,
     applyStuckAt: applyStuckAt,
+    fp32Bits: fp32Bits,
+    normalizeValues: normalizeValues,
     bitField: bitField,
     classifyCells: classifyCells,
     describeRegion: describeRegion,
