@@ -1,10 +1,18 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta name="color-scheme" content="dark" />
+<meta name="color-scheme" content="light dark" />
 <title>脉动阵列错误传播模拟器</title>
+<script>
+(function () {
+  try {
+    var t = localStorage.getItem('sa-theme');
+    if (t === 'dark' || t === 'light') document.documentElement.setAttribute('data-theme', t);
+  } catch (e) { /* ignore */ }
+})();
+</script>
 <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
@@ -20,7 +28,7 @@
     <div class="brand-row">
       <div class="brand-icon" aria-hidden="true">
         <svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <rect x="2" y="2" width="24" height="24" rx="6" fill="#0d1b30" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1.4"/>
+          <rect class="brand-bg" x="2" y="2" width="24" height="24" rx="6" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4"/>
           <rect x="6" y="6" width="4.5" height="4.5" rx="1.2" fill="#38bdf8"/>
           <rect x="11.75" y="6" width="4.5" height="4.5" rx="1.2" fill="#38bdf8" fill-opacity="0.45"/>
           <rect x="17.5" y="6" width="4.5" height="4.5" rx="1.2" fill="#38bdf8" fill-opacity="0.25"/>
@@ -38,8 +46,25 @@
       </div>
     </div>
   </div>
-  <div class="engine-status" id="engine-status">
-    <span class="dot"></span><span id="engine-text">正在加载仿真引擎…</span>
+  <div class="topbar-right">
+    <div class="theme-switch" role="group" aria-label="界面主题">
+      <button type="button" class="theme-btn" data-theme-btn="light" aria-pressed="true">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"/>
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+        </svg>
+        <span>浅色</span>
+      </button>
+      <button type="button" class="theme-btn" data-theme-btn="dark" aria-pressed="false">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+        </svg>
+        <span>深色</span>
+      </button>
+    </div>
+    <div class="engine-status" id="engine-status">
+      <span class="dot"></span><span id="engine-text">正在加载仿真引擎…</span>
+    </div>
   </div>
 </header>
 

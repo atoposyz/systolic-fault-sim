@@ -37,8 +37,8 @@
   function fontSans() { return JS_FONT; }
   function fontMono() { return JS_MONO; }
 
-  // 高对比度深色配色方案：保证数值、坐标、故障点与传播区域一目了然
-  var PALETTE = {
+  // 双主题配色：light（现代浅色白底）/ dark（高对比度深色）
+  var PALETTE_DARK = {
     cellInactive: [21, 32, 51],
     cellActive: [30, 58, 95],
     cellEdge: 'rgba(100, 130, 175, 0.42)',
@@ -60,8 +60,11 @@
     textMuted: 'rgba(226, 232, 240, 0.72)',
     cellText: '#f8fafc',
     cellTextDirty: '#ffe4e6',
+    focusPill: 'rgba(255, 255, 255, 0.08)',
     affectedBar: '#fb7185',
     hover: '#ffffff',
+    tracedBox: '#38bdf8',
+    tracedMtx: '#fbbf24',
     axisText: 'rgba(148, 163, 184, 0.88)',
     axisFault: '#fbbf24',
     emptyText: '#94a3b8',
@@ -90,10 +93,108 @@
     textOnDark: '#0f172a',
     textOnLight: '#f8fafc',
     affCell: 'rgba(56, 189, 248, 0.65)',
-    affBox: '#38bdf8'
+    affBox: '#38bdf8',
+    tileBadgeBg: 'rgba(9, 15, 29, 0.78)',
+    tileBadgeText: '#f1f5f9',
+    tileBadgeBorder: 'rgba(148, 163, 184, 0.35)'
   };
 
-  function palette() { return PALETTE; }
+  var PALETTE_LIGHT = {
+    cellInactive: [255, 255, 255],
+    cellActive: [219, 234, 254],
+    cellEdge: 'rgba(148, 163, 184, 0.55)',
+    cellRadius: 0.12,
+    pathTint: [254, 205, 211],
+    pathMix: 0.62,
+    activityAmp: 0.88,
+    faultOn: [254, 215, 170],
+    faultOff: [254, 202, 202],
+    faultEdge: '#d97706',
+    dirtyOn: 'rgba(225, 29, 72, 0.95)',
+    dirtyOff: 'rgba(225, 29, 72, 0.50)',
+    arrowA: '#0284c7',
+    arrowW: '#7c3aed',
+    arrowS: '#e11d48',
+    aCol: '#0369a1',
+    wCol: '#6d28d9',
+    sCol: '#be123c',
+    textMuted: 'rgba(51, 65, 85, 0.78)',
+    cellText: '#0f172a',
+    cellTextDirty: '#9f1239',
+    focusPill: 'rgba(2, 132, 199, 0.12)',
+    affectedBar: '#e11d48',
+    hover: '#0f172a',
+    tracedBox: '#0284c7',
+    tracedMtx: '#d97706',
+    axisText: '#475569',
+    axisFault: '#b45309',
+    emptyText: '#64748b',
+    emptyBg: '#f8fafc',
+    emptyDash: '#94a3b8',
+    emptyLine1: '#1e293b',
+    emptyLine2: '#64748b',
+    heatZero: [241, 245, 249],
+    nonFinite: [192, 38, 211],
+    heatStops: [
+      [254, 243, 199],
+      [253, 186, 116],
+      [249, 115, 22],
+      [239, 68, 68],
+      [190, 24, 93],
+      [126, 34, 206],
+      [76, 29, 149]
+    ],
+    valZero: [241, 245, 249],
+    valPosMid: [125, 211, 252],
+    valPos: [2, 132, 199],
+    valPosDiv: [234, 88, 12],
+    valNeg: [37, 99, 235],
+    matrixBg: '#ffffff',
+    matrixGrid: 'rgba(148, 163, 184, 0.28)',
+    textOnDark: '#0f172a',
+    textOnLight: '#f8fafc',
+    affCell: 'rgba(2, 132, 199, 0.55)',
+    affBox: '#0284c7',
+    tileBadgeBg: 'rgba(255, 255, 255, 0.90)',
+    tileBadgeText: '#0f172a',
+    tileBadgeBorder: 'rgba(148, 163, 184, 0.65)'
+  };
+
+  var THEME_KEY = 'sa-theme';
+  function currentTheme() {
+    return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+  }
+  function palette() {
+    return currentTheme() === 'light' ? PALETTE_LIGHT : PALETTE_DARK;
+  }
+  function applyTheme(theme, noRender) {
+    var next = (theme === 'dark') ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', next);
+    try { localStorage.setItem(THEME_KEY, next); } catch (e) { /* ignore */ }
+    var btns = document.querySelectorAll('.theme-btn[data-theme-btn]');
+    for (var i = 0; i < btns.length; i++) {
+      var on = btns[i].getAttribute('data-theme-btn') === next;
+      btns[i].classList.toggle('active', on);
+      btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    if (!noRender && typeof renderAll === 'function') renderAll();
+  }
+  function initTheme() {
+    var saved = document.documentElement.getAttribute('data-theme') || 'light';
+    try {
+      var st = localStorage.getItem(THEME_KEY);
+      if (st === 'dark' || st === 'light') saved = st;
+    } catch (e) { /* ignore */ }
+    applyTheme(saved, true);
+    var btns = document.querySelectorAll('.theme-btn[data-theme-btn]');
+    for (var i = 0; i < btns.length; i++) {
+      (function (btn) {
+        btn.addEventListener('click', function () {
+          applyTheme(btn.getAttribute('data-theme-btn'));
+        });
+      })(btns[i]);
+    }
+  }
 
   function luminance(c) {
     return (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255;
@@ -617,7 +718,7 @@
             var ly = y + cell * (0.23 + li * 0.25);
             if (L.k === focus) {
               var ph = Math.max(fSize + 3, cell * 0.22);
-              ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+              ctx.fillStyle = P.focusPill;
               roundRect(ctx, x + 3, ly - ph / 2, cell - 6, ph, 3);
               ctx.fill();
               ctx.font = 'bold ' + fSize.toFixed(1) + 'px ' + fontMono();
@@ -662,7 +763,7 @@
         }
 
         if (tracedCell && pe && pe.active && pe.row === tracedCell.r && pe.col === tracedCell.c) {
-          ctx.strokeStyle = '#38bdf8';
+          ctx.strokeStyle = P.tracedBox;
           ctx.lineWidth = 2;
           ctx.strokeRect(x - 0.5, y - 0.5, cell + 1, cell + 1);
         }
@@ -992,7 +1093,7 @@
     }
 
     if (tracedCell) {
-      ctx.strokeStyle = '#fbbf24';
+      ctx.strokeStyle = P0.tracedMtx;
       ctx.lineWidth = 2;
       ctx.strokeRect(ox + tracedCell.c * (cell + gap), oy + tracedCell.r * (cell + gap), cell, cell);
     }
@@ -1258,10 +1359,13 @@
         for (var lc = 0; lc < 2; lc++) {
           var lx = ox + lc * N * (cell + gap) + 4;
           var ly = oy + lr * N * (cell + gap) + 4;
-          ctx.fillStyle = 'rgba(9, 15, 29, 0.78)';
+          ctx.fillStyle = P.tileBadgeBg;
           roundRect(ctx, lx, ly, 28, 16, 4);
           ctx.fill();
-          ctx.fillStyle = '#f1f5f9';
+          ctx.strokeStyle = P.tileBadgeBorder;
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+          ctx.fillStyle = P.tileBadgeText;
           ctx.fillText(lab[k++], lx + 14, ly + 8.5);
         }
       }
@@ -1915,6 +2019,7 @@
     seek: seekCycle,
     recompute: recompute,
     render: function () { renderAll(); },
+    setTheme: applyTheme,
     engine: engine
   };
   window.__SA_APP = APP;
@@ -1958,6 +2063,7 @@
   }
 
   function boot() {
+    initTheme();
     bindControls();
     syncControlsFromState();
     renderAll();               /* 先画占位，保证绝不白屏 */
